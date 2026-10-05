@@ -39,18 +39,29 @@ class _HomeScreenState extends State<HomeScreen> {
 
   final String _deviceId = 'esp32_CP_DEVICE';
 
-  StreamSubscription<DatabaseEvent>? _deviceStatusSubscription;
-  StreamSubscription<DatabaseEvent>? _securityAlertsSubscription;
+  StreamSubscription<DatabaseEvent>?
+      _deviceStatusSubscription;
+
+  StreamSubscription<DatabaseEvent>?
+      _securityAlertsSubscription;
+
+  StreamSubscription<DatabaseEvent>?
+      _activitySubscription;
+
   Timer? _deviceStatusTimer;
 
   bool _isRefreshing = false;
 
   Map<String, dynamic> _deviceData = {};
+
   List<Map<String, dynamic>> _activities = [];
+
   List<Map<String, dynamic>> _securityAlerts = [];
 
   bool _deviceLoading = true;
+
   bool _activityLoading = true;
+
   bool _alertsLoading = true;
 
   // ============================================================
@@ -250,6 +261,7 @@ class _HomeScreenState extends State<HomeScreen> {
         setState(() {
           _securityAlerts =
               loadedAlerts;
+
           _alertsLoading = false;
         });
       },
@@ -269,6 +281,95 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   // ============================================================
+  // RECENT ACTIVITY REAL-TIME LISTENER
+  // ============================================================
+
+  void _listenToRecentActivity() {
+    final ref =
+        _database.ref('logs/$_deviceId');
+
+    _activitySubscription =
+        ref.onValue.listen(
+      (event) {
+        if (!mounted) return;
+
+        final List<Map<String, dynamic>>
+            loadedActivities = [];
+
+        final value =
+            event.snapshot.value;
+
+        if (value is Map) {
+          final rawLogs =
+              Map<dynamic, dynamic>.from(value);
+
+          rawLogs.forEach(
+            (key, value) {
+              if (value is Map) {
+                final activity =
+                    Map<String, dynamic>.from(
+                  value.map(
+                    (innerKey, innerValue) {
+                      return MapEntry(
+                        innerKey.toString(),
+                        innerValue,
+                      );
+                    },
+                  ),
+                );
+
+                activity['activityId'] =
+                    key.toString();
+
+                loadedActivities.add(activity);
+              }
+            },
+          );
+        }
+
+        loadedActivities.sort(
+          (a, b) {
+            final aTime = _toInt(
+              a['timestamp'] ??
+                  a['createdAt'] ??
+                  a['time'],
+            );
+
+            final bTime = _toInt(
+              b['timestamp'] ??
+                  b['createdAt'] ??
+                  b['time'],
+            );
+
+            return bTime.compareTo(aTime);
+          },
+        );
+
+        setState(() {
+          _activities =
+              loadedActivities
+                  .take(5)
+                  .toList();
+
+          _activityLoading = false;
+        });
+      },
+      onError: (error) {
+        debugPrint(
+          'Recent activity listener error: $error',
+        );
+
+        if (!mounted) return;
+
+        setState(() {
+          _activities = [];
+          _activityLoading = false;
+        });
+      },
+    );
+  }
+
+  // ============================================================
   // INIT
   // ============================================================
 
@@ -277,7 +378,10 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
 
     _listenToDeviceStatus();
+
     _listenToSecurityAlerts();
+
+    _listenToRecentActivity();
 
     _deviceStatusTimer =
         Timer.periodic(
@@ -288,8 +392,6 @@ class _HomeScreenState extends State<HomeScreen> {
         }
       },
     );
-
-    _loadUserActivities();
   }
 
   // ============================================================
@@ -299,7 +401,11 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void dispose() {
     _deviceStatusSubscription?.cancel();
+
     _securityAlertsSubscription?.cancel();
+
+    _activitySubscription?.cancel();
+
     _deviceStatusTimer?.cancel();
 
     super.dispose();
@@ -387,28 +493,13 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   // ============================================================
-  // LOAD USER ACTIVITIES
+  // LOAD RECENT ACTIVITIES
   // ============================================================
 
   Future<void> _loadUserActivities() async {
     try {
-      final user = _auth.currentUser;
-
-      if (user == null) {
-        if (!mounted) return;
-
-        setState(() {
-          _activities = [];
-          _activityLoading = false;
-        });
-
-        return;
-      }
-
       final snapshot = await _database
-          .ref(
-            'users/${user.uid}/activity',
-          )
+          .ref('logs/$_deviceId')
           .get();
 
       if (!mounted) return;
@@ -429,11 +520,12 @@ class _HomeScreenState extends State<HomeScreen> {
               final activity =
                   Map<String, dynamic>.from(
                 value.map(
-                  (innerKey, innerValue) =>
-                      MapEntry(
-                    innerKey.toString(),
-                    innerValue,
-                  ),
+                  (innerKey, innerValue) {
+                    return MapEntry(
+                      innerKey.toString(),
+                      innerValue,
+                    );
+                  },
                 ),
               );
 
@@ -451,14 +543,14 @@ class _HomeScreenState extends State<HomeScreen> {
       loadedActivities.sort(
         (a, b) {
           final aTime = _toInt(
-            a['createdAt'] ??
-                a['timestamp'] ??
+            a['timestamp'] ??
+                a['createdAt'] ??
                 a['time'],
           );
 
           final bTime = _toInt(
-            b['createdAt'] ??
-                b['timestamp'] ??
+            b['timestamp'] ??
+                b['createdAt'] ??
                 b['time'],
           );
 
@@ -476,7 +568,7 @@ class _HomeScreenState extends State<HomeScreen> {
       });
     } catch (error) {
       debugPrint(
-        'Activity loading error: $error',
+        'Recent activity loading error: $error',
       );
 
       if (!mounted) return;
@@ -660,8 +752,8 @@ class _HomeScreenState extends State<HomeScreen> {
     Map<String, dynamic> activity,
   ) {
     final timestamp = _toInt(
-      activity['createdAt'] ??
-          activity['timestamp'] ??
+      activity['timestamp'] ??
+          activity['createdAt'] ??
           activity['time'],
     );
 
@@ -711,6 +803,7 @@ class _HomeScreenState extends State<HomeScreen> {
       activity['description'] ??
           activity['details'] ??
           activity['type'] ??
+          activity['status'] ??
           'Activity recorded'
     ).toString();
   }
@@ -748,6 +841,7 @@ class _HomeScreenState extends State<HomeScreen> {
       _showSnackBar(
         'Learning Hub is available for Student / Researcher accounts.',
       );
+
       return;
     }
 
@@ -845,9 +939,11 @@ class _HomeScreenState extends State<HomeScreen> {
                         color: _accent,
                       ),
                     ),
+
                     const SizedBox(
                       width: 12,
                     ),
+
                     Expanded(
                       child: Text(
                         title,
@@ -882,7 +978,11 @@ class _HomeScreenState extends State<HomeScreen> {
                       color: _muted,
                       size: 17,
                     ),
-                    const SizedBox(width: 7),
+
+                    const SizedBox(
+                      width: 7,
+                    ),
+
                     Text(
                       time,
                       style: TextStyle(
@@ -904,6 +1004,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       Navigator.pop(
                         sheetContext,
                       );
+
                       _openActivityLogs();
                     },
                     child: const Text(
@@ -1100,8 +1201,7 @@ class _HomeScreenState extends State<HomeScreen> {
               borderRadius:
                   BorderRadius.circular(13),
               border: Border.all(
-                color: _accent
-                    .withValues(
+                color: _accent.withValues(
                   alpha: 0.18,
                 ),
               ),
@@ -1210,9 +1310,11 @@ class _HomeScreenState extends State<HomeScreen> {
                     color: _accent,
                     size: 14,
                   ),
+
                   const SizedBox(
                     width: 6,
                   ),
+
                   Text(
                     _roleLabel,
                     style: TextStyle(
@@ -1317,8 +1419,7 @@ class _HomeScreenState extends State<HomeScreen> {
               Expanded(
                 child: Column(
                   crossAxisAlignment:
-                      CrossAxisAlignment
-                          .start,
+                      CrossAxisAlignment.start,
                   children: [
                     Text(
                       'CyberPulse Device',
@@ -1329,9 +1430,11 @@ class _HomeScreenState extends State<HomeScreen> {
                             FontWeight.w800,
                       ),
                     ),
+
                     const SizedBox(
                       height: 4,
                     ),
+
                     Text(
                       'ESP32_CP_DEVICE',
                       style: TextStyle(
@@ -1403,7 +1506,9 @@ class _HomeScreenState extends State<HomeScreen> {
                 color: _muted,
                 size: 14,
               ),
+
               const SizedBox(width: 6),
+
               Text(
                 'Last sync:',
                 style: TextStyle(
@@ -1411,7 +1516,9 @@ class _HomeScreenState extends State<HomeScreen> {
                   fontSize: 11,
                 ),
               ),
+
               const SizedBox(width: 5),
+
               Expanded(
                 child: Text(
                   _lastSyncText,
@@ -1475,7 +1582,9 @@ class _HomeScreenState extends State<HomeScreen> {
                   BoxShape.circle,
             ),
           ),
+
           const SizedBox(width: 6),
+
           Text(
             _deviceStatus,
             style: TextStyle(
@@ -1610,8 +1719,7 @@ class _HomeScreenState extends State<HomeScreen> {
               Expanded(
                 child: Column(
                   crossAxisAlignment:
-                      CrossAxisAlignment
-                          .start,
+                      CrossAxisAlignment.start,
                   children: [
                     Row(
                       children: [
@@ -1622,7 +1730,8 @@ class _HomeScreenState extends State<HomeScreen> {
                                 TextStyle(
                               color:
                                   _text,
-                              fontSize: 14,
+                              fontSize:
+                                  14,
                               fontWeight:
                                   FontWeight
                                       .w800,
@@ -1643,8 +1752,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               color:
                                   _danger
                                       .withValues(
-                                alpha:
-                                    0.10,
+                                alpha: 0.10,
                               ),
                               borderRadius:
                                   BorderRadius
@@ -1683,8 +1791,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         color: hasAlerts
                             ? _danger
                                 .withValues(
-                                alpha:
-                                    0.85,
+                                alpha: 0.85,
                               )
                             : _muted,
                         fontSize: 11,
@@ -1737,9 +1844,11 @@ class _HomeScreenState extends State<HomeScreen> {
                       FontWeight.w800,
                 ),
               ),
+
               const SizedBox(
                 height: 4,
               ),
+
               Text(
                 subtitle,
                 style: TextStyle(
@@ -1974,7 +2083,9 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
               child: Icon(
-                Icons.bolt_rounded,
+                _activityIcon(
+                  activity,
+                ),
                 color: _accent,
                 size: 19,
               ),
@@ -2044,6 +2155,43 @@ class _HomeScreenState extends State<HomeScreen> {
         },
       ),
     );
+  }
+
+  // ============================================================
+  // ACTIVITY ICON
+  // ============================================================
+
+  IconData _activityIcon(
+    Map<String, dynamic> activity,
+  ) {
+    final text =
+        '${activity['action'] ?? ''} '
+        '${activity['type'] ?? ''} '
+        '${activity['event'] ?? ''} '
+        '${activity['title'] ?? ''}'
+            .toLowerCase();
+
+    if (text.contains('rfid') ||
+        text.contains('nfc')) {
+      return Icons.contactless_rounded;
+    }
+
+    if (text.contains('ir') ||
+        text.contains('infrared')) {
+      return Icons.settings_remote_rounded;
+    }
+
+    if (text.contains('anomal') ||
+        text.contains('security') ||
+        text.contains('alert')) {
+      return Icons.warning_amber_rounded;
+    }
+
+    if (text.contains('device')) {
+      return Icons.memory_rounded;
+    }
+
+    return Icons.bolt_rounded;
   }
 
   // ============================================================
