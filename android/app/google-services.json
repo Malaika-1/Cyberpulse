@@ -1,0 +1,48 @@
+{
+  "project_info": {
+    "project_number": "817961766470",
+    "firebase_url": "https://cyberpulse-540e0-default-rtdb.firebaseio.com",
+    "project_id": "cyberpulse-540e0",
+    "storage_bucket": "cyberpulse-540e0.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:817961766470:android:4ed47a01af8292dfc28447",
+        "android_client_info": {
+          "package_name": "com.example.cyberpulsee"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "817961766470-hvk0jt0dthedk86sugffsdf3og9fe76t.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.cyberpulsee",
+            "certificate_hash": "0c119b9af5ad7fbdb626dc577cbbbe7713ea169e"
+          }
+        },
+        {
+          "client_id": "817961766470-60lf3i5l2jokcbr2u1ch50rbikboot7m.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDaV74XDwQSMnEdmNxdK8rMWUx8ZiAt3Zc"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "817961766470-60lf3i5l2jokcbr2u1ch50rbikboot7m.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
