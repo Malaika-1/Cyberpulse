@@ -1,3 +1,4 @@
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
@@ -8,6 +9,7 @@ import '../monitor/monitor_screen.dart';
 import '../control/control_center_screen.dart';
 import '../logs/logs_screen.dart';
 import '../settings/settings_screen.dart';
+import '../settings/wifi_provisioning_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
@@ -43,7 +45,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Color get _accent => _colors.primary;
 
-  Color get _unselected => _colors.onSurface.withValues(alpha: 0.55);
+  Color get _unselected =>
+      _colors.onSurface.withValues(alpha: 0.55);
 
   Color get _border => _colors.onSurface.withValues(
         alpha: _isDark ? 0.05 : 0.10,
@@ -135,6 +138,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
         LogsScreen(
           isStudentResearcher: true,
         ),
+
+        const WifiProvisioningScreen(),
       ];
     }
 
@@ -156,6 +161,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
       LogsScreen(
         isStudentResearcher: false,
       ),
+
+      const WifiProvisioningScreen(),
     ];
   }
 
@@ -171,25 +178,35 @@ class _DashboardScreenState extends State<DashboardScreen> {
           activeIcon: Icon(Icons.home_rounded),
           label: 'Home',
         ),
+
         BottomNavigationBarItem(
           icon: Icon(Icons.school_outlined),
           activeIcon: Icon(Icons.school_rounded),
           label: 'Learn',
         ),
+
         BottomNavigationBarItem(
           icon: Icon(Icons.radar_outlined),
           activeIcon: Icon(Icons.radar_rounded),
           label: 'Monitor',
         ),
+
         BottomNavigationBarItem(
           icon: Icon(Icons.tune_outlined),
           activeIcon: Icon(Icons.tune_rounded),
           label: 'Control',
         ),
+
         BottomNavigationBarItem(
           icon: Icon(Icons.history_outlined),
           activeIcon: Icon(Icons.history_rounded),
           label: 'Logs',
+        ),
+
+        BottomNavigationBarItem(
+          icon: Icon(Icons.wifi_outlined),
+          activeIcon: Icon(Icons.wifi_rounded),
+          label: 'Wi-Fi',
         ),
       ];
     }
@@ -200,20 +217,29 @@ class _DashboardScreenState extends State<DashboardScreen> {
         activeIcon: Icon(Icons.home_rounded),
         label: 'Home',
       ),
+
       BottomNavigationBarItem(
         icon: Icon(Icons.radar_outlined),
         activeIcon: Icon(Icons.radar_rounded),
         label: 'Monitor',
       ),
+
       BottomNavigationBarItem(
         icon: Icon(Icons.tune_outlined),
         activeIcon: Icon(Icons.tune_rounded),
         label: 'Control',
       ),
+
       BottomNavigationBarItem(
         icon: Icon(Icons.history_outlined),
         activeIcon: Icon(Icons.history_rounded),
         label: 'Logs',
+      ),
+
+      BottomNavigationBarItem(
+        icon: Icon(Icons.wifi_outlined),
+        activeIcon: Icon(Icons.wifi_rounded),
+        label: 'Wi-Fi',
       ),
     ];
   }
@@ -223,6 +249,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   // ============================================================
 
   void _onTabChanged(int index) {
+    if (index < 0 || index >= _pages.length) return;
+
     setState(() {
       _selectedIndex = index;
     });
@@ -270,12 +298,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
     // DASHBOARD
     // ----------------------------------------------------------
 
+    final pages = _pages;
+
     return Scaffold(
       backgroundColor: _background,
 
       body: IndexedStack(
         index: _selectedIndex,
-        children: _pages,
+        children: pages,
       ),
 
       // --------------------------------------------------------
@@ -291,6 +321,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ),
           ),
         ),
+
         child: SafeArea(
           top: false,
           child: BottomNavigationBar(

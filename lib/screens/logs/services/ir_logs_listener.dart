@@ -1,3 +1,4 @@
+
 import 'dart:async';
 
 import 'package:firebase_database/firebase_database.dart';
@@ -6,334 +7,661 @@ import '../models/log_entry.dart';
 import 'logs_service.dart';
 
 class IrLogsListener {
-  final FirebaseDatabase _database =
-      FirebaseDatabase.instance;
+  final FirebaseDatabase _database = FirebaseDatabase.instance;
+  final LogsService _logsService = LogsService();
 
-  final LogsService _logsService =
-      LogsService();
-
-  final Set<String> _processedRequestIds = {};
-
-  StreamSubscription<DatabaseEvent>? _subscription;
-
-  String get _deviceId =>
-      'esp32_CP_DEVICE';
+  static const String _deviceId = 'esp32_CP_DEVICE';
 
   // ============================================================
-  // CURRENT CYBERPULSE IR RESULT PATH
+  // FIREBASE REFERENCES
   // ============================================================
 
-  DatabaseReference get _irResultRef =>
-      _database.ref(
-        'ir/$_deviceId/result',
-      );
+  DatabaseReference get _irRef =>
+      _database.ref('ir/$_deviceId');
+
+  DatabaseReference get _resultRef =>
+      _irRef.child('result');
+
+  DatabaseReference get _identifyResultRef =>
+      _irRef.child('identifyResult');
+
+  // Persistent duplicate protection.
+  DatabaseReference get _processedResultsRef =>
+      _database.ref('processedIRResults/$_deviceId');
+
+  DatabaseReference get _processedIdentifyRef =>
+      _database.ref('processedIRIdentifications/$_deviceId');
 
   // ============================================================
-  // START
+  // SUBSCRIPTIONS
+  // ============================================================
+
+  StreamSubscription<DatabaseEvent>? _resultSubscription;
+  StreamSubscription<DatabaseEvent>? _identifySubscription;
+
+  bool _started = false;
+
+  // Prevent duplicate processing while asynchronous writes
+  // are still running.
+  final Set<String> _processingResults = {};
+  final Set<String> _processingIdentifications = {};
+
+  // ============================================================
+  // START LISTENER
   // ============================================================
 
   void start() {
-    if (_subscription != null) {
-      return;
-    }
+    if (_started) return;
 
-    _subscription =
-        _irResultRef.onValue.listen(
-      _handleIRResult,
+    _started = true;
+
+    _resultSubscription = _resultRef.onValue.listen(
+      (event) {
+        _handleResult(event.snapshot.value);
+      },
+      onError: (error) {
+        // Listener remains active if Firebase temporarily fails.
+      },
+    );
+
+    _identifySubscription = _identifyResultRef.onValue.listen(
+      (event) {
+        _handleIdentifyResult(event.snapshot.value);
+      },
+      onError: (error) {
+        // Listener remains active if Firebase temporarily fails.
+      },
     );
   }
 
   // ============================================================
-  // HANDLE IR RESULT
+  // CAPTURE / REPLAY RESULTS
   // ============================================================
 
-  Future<void> _handleIRResult(
-    DatabaseEvent event,
-  ) async {
-    final value =
-        event.snapshot.value;
+  Future<void> _handleResult(dynamic value) async {
+    final data = _toMap(value);
 
-    if (value == null ||
-        value is! Map) {
+    if (data == null) return;
+
+    final requestId = _readString(
+      data,
+      ['requestId'],
+    );
+
+    if (requestId.isEmpty) return;
+
+    final action = _resolveAction(data, requestId);
+
+    if (action != 'capture' && action != 'replay') {
       return;
     }
 
+    final safeRequestId = _safeKey(requestId);
+
+    if (_processingResults.contains(safeRequestId)) {
+      return;
+    }
+
+    _processingResults.add(safeRequestId);
+
     try {
-      final map =
-          Map<dynamic, dynamic>.from(
-        value,
+      final marker = _processedResultsRef.child(
+        safeRequestId,
       );
 
-      final requestId =
-          _string(
-            map['requestId'],
-          );
+      final alreadyProcessed = await marker.get();
 
-      /*
-       * Every result should have a requestId.
-       *
-       * This prevents the same Firebase result from
-       * being added repeatedly to Logs whenever the
-       * listener reconnects.
-       */
-      if (requestId != null &&
-          requestId.isNotEmpty) {
-        if (_processedRequestIds
-            .contains(requestId)) {
-          return;
-        }
+      if (alreadyProcessed.exists) return;
 
-        _processedRequestIds
-            .add(requestId);
-      }
-
-      final log =
-          _buildLogEntry(
-        requestId ??
-            DateTime.now()
-                .millisecondsSinceEpoch
-                .toString(),
-        map,
+      final log = _buildOperationLog(
+        data: data,
+        requestId: requestId,
+        action: action,
       );
 
       await _logsService.addLog(log);
-    } catch (_) {
-      // Ignore malformed IR result data.
+
+      // Save marker only after the log is successfully written.
+      await marker.set({
+        'processed': true,
+        'logId': log.id,
+        'timestamp': ServerValue.timestamp,
+      });
+    } catch (error) {
+      // If saving fails, no marker is written.
+      // A later Firebase event can retry the operation.
+    } finally {
+      _processingResults.remove(safeRequestId);
     }
   }
 
   // ============================================================
-  // BUILD LOG ENTRY
+  // TEMPORARY REMOTE IDENTIFICATION
   // ============================================================
 
-  LogEntry _buildLogEntry(
-    String id,
-    Map<dynamic, dynamic> map,
-  ) {
-    final action =
-        _string(
-              map['action'],
-            ) ??
-            _string(
-              map['type'],
-            ) ??
-            _string(
-              map['operation'],
-            ) ??
-            'IR action';
+  Future<void> _handleIdentifyResult(dynamic value) async {
+    final data = _toMap(value);
 
-    final buttonName =
-        _string(
-              map['buttonName'],
-            ) ??
-            _string(
-              map['name'],
-            ) ??
-            'IR Button';
+    if (data == null) return;
 
-    final applianceName =
-        _string(
-              map['applianceName'],
-            ) ??
-            _string(
-              map['deviceName'],
-            ) ??
-            'Unknown Device';
-
-    final protocol =
-        _string(
-          map['protocol'],
-        );
-
-    final frequency =
-        _string(
-          map['frequency'],
-        );
-
-    final status =
-        _parseStatus(
-      map['status'] ??
-          map['result'],
+    final requestId = _readString(
+      data,
+      ['requestId'],
     );
 
-    final timestamp =
-        _parseTimestamp(
-      map['timestamp'] ??
-          map['completedAt'] ??
-          map['capturedAt'],
+    if (requestId.isEmpty) return;
+
+    final safeRequestId = _safeKey(requestId);
+
+    if (_processingIdentifications.contains(safeRequestId)) {
+      return;
+    }
+
+    _processingIdentifications.add(safeRequestId);
+
+    try {
+      final marker = _processedIdentifyRef.child(
+        safeRequestId,
+      );
+
+      final alreadyProcessed = await marker.get();
+
+      if (alreadyProcessed.exists) return;
+
+      final success = _isSuccessful(data);
+
+      final protocol = _readString(
+        data,
+        ['protocol', 'protocolName'],
+      );
+
+      final protocolId = _readString(
+        data,
+        ['protocolId'],
+      );
+
+      final captureType = _readString(
+        data,
+        ['captureType', 'type'],
+      );
+
+      final address = _readString(
+        data,
+        ['address'],
+      );
+
+      final command = _readString(
+        data,
+        ['command'],
+      );
+
+      final frequency = _readFrequency(data);
+
+      final frequencyHz = _readString(
+        data,
+        ['frequencyHz'],
+      );
+
+      final timingLength = _readString(
+        data,
+        ['timingLength', 'rawLength'],
+      );
+
+      final bits = _readString(
+        data,
+        ['bits'],
+      );
+
+      final signalValue = _readString(
+        data,
+        ['value'],
+      );
+
+      final message = _readString(
+        data,
+        ['message'],
+      );
+
+      final details = <String>[
+        'Temporary remote identification',
+        if (captureType.isNotEmpty)
+          'Capture type: $captureType',
+        if (protocol.isNotEmpty)
+          'Protocol: $protocol',
+        if (address.isNotEmpty)
+          'Address: $address',
+        if (command.isNotEmpty)
+          'Command: $command',
+        if (frequency.isNotEmpty)
+          'Frequency: $frequency',
+        if (timingLength.isNotEmpty)
+          'Timing length: $timingLength',
+        if (message.isNotEmpty)
+          message,
+      ];
+
+      final log = LogEntry(
+        id: 'ir_identify_$safeRequestId',
+        module: LogModule.infrared,
+        title: success
+            ? 'IR Remote Identified'
+            : 'IR Remote Identification Failed',
+        description: details.join(' • '),
+        timestamp: _readTimestamp(data),
+        status: success
+            ? LogStatus.success
+            : LogStatus.failed,
+        syncStatus: LogSyncStatus.synced,
+
+        action: 'identify',
+        captureType: _nullable(captureType),
+
+        protocol: _nullable(protocol),
+        protocolId: _nullable(protocolId),
+
+        frequency: _nullable(frequency),
+        frequencyHz: _nullable(frequencyHz),
+
+        address: _nullable(address),
+        command: _nullable(command),
+        bits: _nullable(bits),
+        value: _nullable(signalValue),
+        timingLength: _nullable(timingLength),
+
+        triggeredBy: _readString(
+          data,
+          ['triggeredBy', 'source'],
+        ).isEmpty
+            ? 'Flutter'
+            : _readString(data, ['triggeredBy', 'source']),
+
+        requestId: requestId,
+        referenceId: requestId,
+      );
+
+      await _logsService.addLog(log);
+
+      await marker.set({
+        'processed': true,
+        'logId': log.id,
+        'timestamp': ServerValue.timestamp,
+      });
+    } catch (error) {
+      // Marker is not written if saving fails.
+    } finally {
+      _processingIdentifications.remove(safeRequestId);
+    }
+  }
+
+  // ============================================================
+  // CAPTURE / REPLAY LOG BUILDER
+  // ============================================================
+
+  LogEntry _buildOperationLog({
+    required Map<String, dynamic> data,
+    required String requestId,
+    required String action,
+  }) {
+    final success = _isSuccessful(data);
+
+    final applianceName = _readString(
+      data,
+      ['applianceName', 'deviceName'],
     );
 
-    final referenceId =
-        _string(
-              map['referenceId'],
-            ) ??
-            _string(
-              map['captureId'],
-            ) ??
-            _string(
-              map['requestId'],
-            );
+    final applianceId = _readString(
+      data,
+      ['applianceId'],
+    );
 
-    final description =
-        _buildDescription(
-      action: action,
-      applianceName: applianceName,
-      buttonName: buttonName,
-      status: status,
+    final buttonName = _readString(
+      data,
+      ['buttonName', 'name'],
+    );
+
+    final buttonId = _readString(
+      data,
+      ['buttonId'],
+    );
+
+    final protocol = _readString(
+      data,
+      ['protocol', 'protocolName'],
+    );
+
+    final protocolId = _readString(
+      data,
+      ['protocolId'],
+    );
+
+    final frequency = _readFrequency(data);
+
+    final frequencyHz = _readString(
+      data,
+      ['frequencyHz'],
+    );
+
+    final captureType = _readString(
+      data,
+      ['captureType', 'type'],
+    );
+
+    final captureId = _readString(
+      data,
+      ['captureId'],
+    );
+
+    final address = _readString(
+      data,
+      ['address'],
+    );
+
+    final command = _readString(
+      data,
+      ['command'],
+    );
+
+    final bits = _readString(
+      data,
+      ['bits'],
+    );
+
+    final signalValue = _readString(
+      data,
+      ['value'],
+    );
+
+    final timingLength = _readString(
+      data,
+      ['timingLength', 'rawLength'],
+    );
+
+    final message = _readString(
+      data,
+      ['message'],
+    );
+
+    final statusText = _readString(
+      data,
+      ['status', 'result'],
+    );
+
+    final operation = action == 'capture'
+        ? 'Capture'
+        : 'Replay';
+
+    final title = action == 'capture'
+        ? success
+            ? 'IR Button Captured'
+            : 'IR Capture Failed'
+        : success
+            ? 'IR Button Replayed'
+            : 'IR Replay Failed';
+
+    final details = <String>[
+      'Action: $operation',
+      if (applianceName.isNotEmpty)
+        'Appliance: $applianceName',
+      if (buttonName.isNotEmpty)
+        'Button: $buttonName',
+      if (protocol.isNotEmpty)
+        'Protocol: $protocol',
+      if (frequency.isNotEmpty)
+        'Frequency: $frequency',
+      if (captureType.isNotEmpty)
+        'Capture type: $captureType',
+      if (captureId.isNotEmpty)
+        'Capture ID: $captureId',
+      if (statusText.isNotEmpty)
+        'Result: $statusText',
+      if (message.isNotEmpty)
+        message,
+    ];
+
+    final triggeredBy = _readString(
+      data,
+      ['triggeredBy', 'source'],
     );
 
     return LogEntry(
-      /*
-       * Prefix keeps IR logs separate from RFID logs.
-       */
-      id: 'ir_$id',
+      id: 'ir_$requestId',
+      module: LogModule.infrared,
+      title: title,
+      description: details.join(' • '),
+      timestamp: _readTimestamp(data),
+      status: success
+          ? LogStatus.success
+          : LogStatus.failed,
+      syncStatus: LogSyncStatus.synced,
 
-      module:
-          LogModule.infrared,
+      // Appliance
+      deviceName: _nullable(applianceName),
+      applianceId: _nullable(applianceId),
 
-      title:
-          _buildTitle(
-        action,
-        buttonName,
-      ),
+      // Button
+      buttonName: _nullable(buttonName),
+      buttonId: _nullable(buttonId),
 
-      description:
-          description,
+      // Action
+      action: action,
+      captureType: _nullable(captureType),
+      captureId: _nullable(captureId),
+      requestId: requestId,
 
-      timestamp:
-          timestamp,
+      // Technical information
+      protocol: _nullable(protocol),
+      protocolId: _nullable(protocolId),
+      frequency: _nullable(frequency),
+      frequencyHz: _nullable(frequencyHz),
+      address: _nullable(address),
+      command: _nullable(command),
+      bits: _nullable(bits),
+      value: _nullable(signalValue),
+      timingLength: _nullable(timingLength),
 
-      status:
-          status,
+      triggeredBy: triggeredBy.isEmpty
+          ? 'CyberPulse'
+          : triggeredBy,
 
-      syncStatus:
-          LogSyncStatus.synced,
-
-      frequency:
-          frequency,
-
-      protocol:
-          protocol,
-
-      deviceName:
-          applianceName,
-
-      triggeredBy:
-          _string(
-            map['triggeredBy'],
-          ) ??
-          _string(
-            map['source'],
-          ) ??
-          'CyberPulse',
-
-      referenceId:
-          referenceId,
+      referenceId: captureId.isEmpty
+          ? requestId
+          : captureId,
     );
   }
 
   // ============================================================
-  // TITLE
+  // CONVERT FIREBASE MAP
   // ============================================================
 
-  String _buildTitle(
-    String action,
-    String buttonName,
-  ) {
-    final normalized =
-        action.toLowerCase();
+  Map<String, dynamic>? _toMap(dynamic value) {
+    if (value is! Map) return null;
 
-    if (normalized == 'capture') {
-      return 'IR Capture: $buttonName';
-    }
-
-    if (normalized == 'replay') {
-      return 'IR Replay: $buttonName';
-    }
-
-    if (normalized == 'clear') {
-      return 'IR Capture Cleared';
-    }
-
-    return 'IR ${_capitalize(action)}: $buttonName';
+    return Map<String, dynamic>.from(
+      value.map(
+        (key, value) => MapEntry(
+          key.toString(),
+          value,
+        ),
+      ),
+    );
   }
 
   // ============================================================
-  // DESCRIPTION
+  // READ STRING
   // ============================================================
 
-  String _buildDescription({
-    required String action,
-    required String applianceName,
-    required String buttonName,
-    required LogStatus status,
-  }) {
-    if (status == LogStatus.success) {
-      return '$applianceName • $buttonName • ${_capitalize(action)} successful.';
+  String _readString(
+    Map<String, dynamic> data,
+    List<String> keys,
+  ) {
+    for (final key in keys) {
+      final value = data[key];
+
+      if (value == null) continue;
+
+      final result = value.toString().trim();
+
+      if (result.isNotEmpty) {
+        return result;
+      }
     }
 
-    if (status == LogStatus.failed) {
-      return '$applianceName • $buttonName • ${_capitalize(action)} failed.';
-    }
-
-    return '$applianceName • $buttonName • ${_capitalize(action)}.';
+    return '';
   }
 
   // ============================================================
-  // STRING
+  // NULLABLE STRING
   // ============================================================
 
-  String? _string(
-    dynamic value,
-  ) {
-    if (value == null) {
-      return null;
-    }
+  String? _nullable(String value) {
+    if (value.trim().isEmpty) return null;
 
-    final result =
-        value.toString().trim();
-
-    if (result.isEmpty) {
-      return null;
-    }
-
-    return result;
+    return value.trim();
   }
 
   // ============================================================
-  // TIMESTAMP
+  // RESOLVE ACTION
   // ============================================================
 
-  DateTime _parseTimestamp(
-    dynamic value,
+  String _resolveAction(
+    Map<String, dynamic> data,
+    String requestId,
   ) {
-    if (value is int) {
-      return _fromFirebaseTimestamp(
-        value,
+    final action = _readString(
+      data,
+      ['action', 'command', 'operation'],
+    ).toLowerCase();
+
+    if (action.contains('capture')) {
+      return 'capture';
+    }
+
+    if (action.contains('replay')) {
+      return 'replay';
+    }
+
+    final id = requestId.toLowerCase();
+
+    if (id.startsWith('capture_')) {
+      return 'capture';
+    }
+
+    if (id.startsWith('replay_')) {
+      return 'replay';
+    }
+
+    if (id.startsWith('ir_')) {
+      return 'replay';
+    }
+
+    return '';
+  }
+
+  // ============================================================
+  // CHECK OPERATION SUCCESS
+  // ============================================================
+
+  bool _isSuccessful(Map<String, dynamic> data) {
+    final success = data['success'];
+
+    if (success is bool) {
+      return success;
+    }
+
+    if (success is num) {
+      return success != 0;
+    }
+
+    if (success != null) {
+      final parsed = success.toString().toLowerCase();
+
+      if (parsed == 'true' ||
+          parsed == '1' ||
+          parsed == 'success') {
+        return true;
+      }
+
+      if (parsed == 'false' ||
+          parsed == '0' ||
+          parsed == 'failed' ||
+          parsed == 'failure') {
+        return false;
+      }
+    }
+
+    final status = _readString(
+      data,
+      ['status', 'result'],
+    ).toLowerCase();
+
+    return {
+      'success',
+      'successful',
+      'completed',
+      'captured',
+      'replayed',
+      'identified',
+      'ok',
+    }.contains(status);
+  }
+
+  // ============================================================
+  // READ FREQUENCY
+  // ============================================================
+
+  String _readFrequency(Map<String, dynamic> data) {
+    final value = data['frequencyHz'] ?? data['frequency'];
+
+    if (value == null) return '';
+
+    final number = num.tryParse(value.toString());
+
+    if (number == null || number <= 0) {
+      return value.toString();
+    }
+
+    // Values below 1000 are treated as kHz.
+    final hz = number < 1000
+        ? number * 1000
+        : number;
+
+    if (hz >= 1000) {
+      final khz = hz / 1000;
+
+      return '${khz.toStringAsFixed(
+        khz % 1 == 0 ? 0 : 2,
+      )} kHz';
+    }
+
+    return '${hz.toString()} Hz';
+  }
+
+  // ============================================================
+  // READ TIMESTAMP
+  // ============================================================
+
+  DateTime _readTimestamp(Map<String, dynamic> data) {
+    final value = data['timestamp'] ??
+        data['completedAt'] ??
+        data['capturedAt'];
+
+    if (value is num) {
+      final number = value.toInt();
+
+      return DateTime.fromMillisecondsSinceEpoch(
+        number < 1000000000000
+            ? number * 1000
+            : number,
       );
     }
 
-    if (value is double) {
-      return _fromFirebaseTimestamp(
-        value.toInt(),
+    if (value != null) {
+      final parsed = DateTime.tryParse(
+        value.toString(),
       );
-    }
-
-    if (value is String) {
-      final parsed =
-          DateTime.tryParse(value);
 
       if (parsed != null) {
         return parsed;
-      }
-
-      final numeric =
-          int.tryParse(value);
-
-      if (numeric != null) {
-        return _fromFirebaseTimestamp(
-          numeric,
-        );
       }
     }
 
@@ -341,90 +669,30 @@ class IrLogsListener {
   }
 
   // ============================================================
-  // FIREBASE TIMESTAMP
+  // SAFE FIREBASE KEY
   // ============================================================
 
-  DateTime _fromFirebaseTimestamp(
-    int value,
-  ) {
-    /*
-     * Firebase timestamps can occasionally be
-     * represented in seconds instead of milliseconds.
-     */
-    if (value < 100000000000) {
-      return DateTime
-          .fromMillisecondsSinceEpoch(
-        value * 1000,
-      );
-    }
-
-    return DateTime
-        .fromMillisecondsSinceEpoch(
-      value,
+  String _safeKey(String value) {
+    return value.replaceAll(
+      RegExp(r'[.#$\[\]/]'),
+      '_',
     );
-  }
-
-  // ============================================================
-  // STATUS
-  // ============================================================
-
-  LogStatus _parseStatus(
-    dynamic value,
-  ) {
-    final status =
-        value
-            ?.toString()
-            .toLowerCase()
-            .trim();
-
-    switch (status) {
-      case 'success':
-      case 'completed':
-      case 'replayed':
-      case 'captured':
-      case 'ok':
-        return LogStatus.success;
-
-      case 'failed':
-      case 'failure':
-      case 'error':
-      case 'not_found':
-      case 'capture_not_found':
-      case 'device_busy':
-        return LogStatus.failed;
-
-      case 'queued':
-      case 'pending':
-        return LogStatus.queued;
-
-      default:
-        return LogStatus.info;
-    }
-  }
-
-  // ============================================================
-  // CAPITALIZE
-  // ============================================================
-
-  String _capitalize(
-    String value,
-  ) {
-    if (value.isEmpty) {
-      return value;
-    }
-
-    return value[0].toUpperCase() +
-        value.substring(1);
   }
 
   // ============================================================
   // DISPOSE
   // ============================================================
 
-  void dispose() {
-    _subscription?.cancel();
-    _subscription = null;
+  Future<void> dispose() async {
+    await _resultSubscription?.cancel();
+    await _identifySubscription?.cancel();
 
-    _processedRequestIds.clear();
+    _resultSubscription = null;
+    _identifySubscription = null;
+
+    _processingResults.clear();
+    _processingIdentifications.clear();
+
+    _started = false;
   }
 }

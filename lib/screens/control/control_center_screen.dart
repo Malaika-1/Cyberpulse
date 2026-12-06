@@ -1,7 +1,9 @@
+
 import 'package:flutter/material.dart';
 
 import 'rfid_nfc_control_screen.dart';
 import 'ir_control_screen.dart';
+import 'rf_control_screen.dart';
 
 class ControlCenterScreen extends StatelessWidget {
   final bool isStudentResearcher;
@@ -18,25 +20,9 @@ class ControlCenterScreen extends StatelessWidget {
     final isDark = theme.brightness == Brightness.dark;
 
     final background = theme.scaffoldBackgroundColor;
-    final card = colors.surface;
-    final text = colors.onSurface;
-
-    final muted = colors.onSurface.withValues(alpha: 0.62);
-
     final border = colors.onSurface.withValues(
-      alpha: isDark ? 0.055 : 0.10,
+      alpha: isDark ? .055 : .10,
     );
-
-    final accent = colors.primary;
-    final secondary = colors.secondary;
-
-    final field = isDark
-        ? const Color(0xFF151E31)
-        : const Color(0xFFF0F4F5);
-
-    final iconColor = isDark
-        ? const Color(0xFF6F9BFF)
-        : colors.primary;
 
     return Scaffold(
       backgroundColor: background,
@@ -48,7 +34,7 @@ class ControlCenterScreen extends StatelessWidget {
         title: Text(
           'Control Center',
           style: TextStyle(
-            color: text,
+            color: colors.onSurface,
             fontWeight: FontWeight.w800,
           ),
         ),
@@ -67,19 +53,19 @@ class ControlCenterScreen extends StatelessWidget {
             Text(
               'AUTHORIZED DEVICE CONTROL',
               style: TextStyle(
-                color: accent,
+                color: colors.primary,
                 fontSize: 9,
                 fontWeight: FontWeight.w800,
                 letterSpacing: 1.2,
               ),
             ),
 
-            const SizedBox(height: 7),
+            const SizedBox(height: 10),
 
             Text(
               'Control Center',
               style: TextStyle(
-                color: text,
+                color: colors.onSurface,
                 fontSize: 27,
                 fontWeight: FontWeight.w800,
               ),
@@ -88,30 +74,28 @@ class ControlCenterScreen extends StatelessWidget {
             const SizedBox(height: 7),
 
             Text(
-              'Manage authorized devices and safe demonstration features.',
+              isStudentResearcher
+                  ? 'Manage and test saved wireless device controls.'
+                  : 'Access your saved device controls.',
               style: TextStyle(
-                color: muted,
+                color: colors.onSurface.withValues(alpha: .62),
                 fontSize: 11,
+                height: 1.5,
               ),
             ),
 
-            const SizedBox(height: 25),
+            const SizedBox(height: 23),
 
-            // --------------------------------------------------
-            // IR REMOTE
-            // --------------------------------------------------
-            _control(
+            // ==================================================
+            // INFRARED CONTROL
+            // ==================================================
+
+            _module(
               context,
               Icons.settings_remote_rounded,
               'IR Remote',
-              'Use saved controls for authorized devices.',
-              card,
-              text,
-              muted,
+              'Use saved infrared controls for authorized devices.',
               border,
-              secondary,
-              field,
-              iconColor,
               onTap: () {
                 Navigator.push(
                   context,
@@ -125,38 +109,39 @@ class ControlCenterScreen extends StatelessWidget {
               },
             ),
 
-            // --------------------------------------------------
+            // ==================================================
             // RF CONTROL
-            // --------------------------------------------------
-            _control(
+            // ==================================================
+
+            _module(
               context,
               Icons.cell_tower_rounded,
               'RF Control',
-              'Control supported authorized devices.',
-              card,
-              text,
-              muted,
+              'Replay saved Sub-GHz signals for authorized devices.',
               border,
-              secondary,
-              field,
-              iconColor,
+              onTap: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => RfControlScreen(
+                      isStudentResearcher:
+                          isStudentResearcher,
+                    ),
+                  ),
+                );
+              },
             ),
 
-            // --------------------------------------------------
+            // ==================================================
             // RFID / NFC CONTROL
-            // --------------------------------------------------
-            _control(
+            // ==================================================
+
+            _module(
               context,
               Icons.contactless_rounded,
-              'RFID/NFC Control',
-              'Manage authorized RFID/NFC actions.',
-              card,
-              text,
-              muted,
+              'RFID / NFC Control',
+              'Manage supported RFID and NFC actions.',
               border,
-              secondary,
-              field,
-              iconColor,
               onTap: () {
                 Navigator.push(
                   context,
@@ -170,14 +155,13 @@ class ControlCenterScreen extends StatelessWidget {
               },
             ),
 
-            const SizedBox(height: 12),
+            const SizedBox(height: 15),
 
-            _safetyNotice(
-              card: field,
-              text: text,
-              muted: muted,
-              accent: accent,
-            ),
+            // ==================================================
+            // SAFETY NOTICE
+            // ==================================================
+
+            _safetyNotice(context),
           ],
         ),
       ),
@@ -185,79 +169,73 @@ class ControlCenterScreen extends StatelessWidget {
   }
 
   // ============================================================
-  // CONTROL CARD
+  // MODULE CARD - SAME DESIGN AS MONITOR
   // ============================================================
 
-  Widget _control(
+  Widget _module(
     BuildContext context,
     IconData icon,
     String title,
     String description,
-    Color card,
-    Color text,
-    Color muted,
-    Color border,
-    Color secondary,
-    Color field,
-    Color iconColor, {
-    VoidCallback? onTap,
+    Color border, {
+    required VoidCallback onTap,
   }) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
-
       child: Material(
-        color: Colors.transparent,
-
+        color: colors.surface,
+        borderRadius: BorderRadius.circular(19),
         child: InkWell(
           onTap: onTap,
           borderRadius: BorderRadius.circular(19),
-
           child: Container(
             padding: const EdgeInsets.all(16),
-
             decoration: BoxDecoration(
-              color: card,
               borderRadius: BorderRadius.circular(19),
               border: Border.all(
                 color: border,
               ),
             ),
-
             child: Row(
               children: [
+                // ------------------------------------------
+                // ICON
+                // ------------------------------------------
+
                 Container(
                   width: 45,
                   height: 45,
-
                   decoration: BoxDecoration(
-                    color: secondary.withValues(
-                      alpha: 0.08,
+                    color: colors.primary.withValues(
+                      alpha: .06,
                     ),
-                    borderRadius:
-                        BorderRadius.circular(13),
+                    borderRadius: BorderRadius.circular(13),
                   ),
-
                   child: Icon(
                     icon,
-                    color: iconColor,
+                    color: colors.primary,
                   ),
                 ),
 
                 const SizedBox(width: 13),
 
+                // ------------------------------------------
+                // TITLE AND DESCRIPTION
+                // ------------------------------------------
+
                 Expanded(
                   child: Column(
-                    crossAxisAlignment:
-                        CrossAxisAlignment.start,
-
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
                         title,
                         style: TextStyle(
-                          color: text,
+                          color: colors.onSurface,
                           fontSize: 13,
-                          fontWeight:
-                              FontWeight.w700,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
 
@@ -266,7 +244,9 @@ class ControlCenterScreen extends StatelessWidget {
                       Text(
                         description,
                         style: TextStyle(
-                          color: muted,
+                          color: colors.onSurface.withValues(
+                            alpha: .62,
+                          ),
                           fontSize: 10,
                           height: 1.4,
                         ),
@@ -275,10 +255,14 @@ class ControlCenterScreen extends StatelessWidget {
                   ),
                 ),
 
+                // ------------------------------------------
+                // ARROW
+                // ------------------------------------------
+
                 Icon(
                   Icons.chevron_right_rounded,
-                  color: muted.withValues(
-                    alpha: 0.7,
+                  color: colors.onSurface.withValues(
+                    alpha: .38,
                   ),
                 ),
               ],
@@ -293,31 +277,28 @@ class ControlCenterScreen extends StatelessWidget {
   // SAFETY NOTICE
   // ============================================================
 
-  Widget _safetyNotice({
-    required Color card,
-    required Color text,
-    required Color muted,
-    required Color accent,
-  }) {
+  Widget _safetyNotice(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+
     return Container(
       padding: const EdgeInsets.all(15),
-
       decoration: BoxDecoration(
-        color: card,
+        color: isDark
+            ? const Color(0xFF151E31)
+            : const Color(0xFFF0F4F5),
         borderRadius: BorderRadius.circular(17),
         border: Border.all(
-          color: accent.withValues(alpha: 0.08),
+          color: colors.primary.withValues(alpha: .08),
         ),
       ),
-
       child: Row(
-        crossAxisAlignment:
-            CrossAxisAlignment.start,
-
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Icon(
             Icons.shield_outlined,
-            color: muted,
+            color: colors.primary,
             size: 19,
           ),
 
@@ -327,7 +308,7 @@ class ControlCenterScreen extends StatelessWidget {
             child: Text(
               'Control features are intended for devices you own or are explicitly authorized to operate.',
               style: TextStyle(
-                color: muted,
+                color: colors.onSurface.withValues(alpha: .62),
                 fontSize: 10,
                 height: 1.5,
               ),

@@ -107,24 +107,28 @@ class LearningHubScreen extends StatelessWidget {
   ) {
     return Container(
       padding: const EdgeInsets.all(22),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [
-            colorScheme.primary,
-            colorScheme.primary.withValues(alpha: 0.72),
-          ],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        borderRadius: BorderRadius.circular(22),
-        boxShadow: [
-          BoxShadow(
-            color: colorScheme.primary.withValues(alpha: 0.22),
-            blurRadius: 18,
-            offset: const Offset(0, 8),
-          ),
-        ],
-      ),
+     
+decoration: BoxDecoration(
+  gradient: LinearGradient(
+    
+colors: [
+  colorScheme.primary.withValues(alpha: 0.62),
+  colorScheme.primary.withValues(alpha: 0.42),
+],
+
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+  ),
+  borderRadius: BorderRadius.circular(22),
+  boxShadow: [
+    BoxShadow(
+      color: Colors.black.withValues(alpha: 0.12),
+      blurRadius: 16,
+      offset: const Offset(0, 6),
+    ),
+  ],
+),
+
       child: Row(
         children: [
           Container(

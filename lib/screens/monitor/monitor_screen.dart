@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'rfid/rfid_screen.dart';
+import 'rf/rf_screen.dart';
 import 'ir/ir_screen.dart';
 
 class MonitorScreen extends StatelessWidget {
@@ -113,6 +114,16 @@ class MonitorScreen extends StatelessWidget {
               isStudentResearcher
                   ? 'Frequency and signal analysis'
                   : 'View supported RF activity',
+             onTap: () {
+                  Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => RfScreen(
+                      isStudentResearcher: isStudentResearcher,
+                    ),
+                  ),
+                );
+                },
             ),
 
             // ==================================================

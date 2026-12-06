@@ -6,6 +6,7 @@ import 'services/logs_service.dart';
 import 'services/rfid_logs_listener.dart';
 import 'log_entry_detail_screen.dart';
 import 'services/ir_logs_listener.dart';
+import 'services/rf_logs_listener.dart';
 
 class LogsScreen extends StatefulWidget {
   final bool isStudentResearcher;
@@ -26,6 +27,7 @@ class _LogsScreenState extends State<LogsScreen> {
       RfidLogsListener();
       final IrLogsListener _irLogsListener =
     IrLogsListener();
+    final RfLogsListener _rfLogsListener = RfLogsListener();
 
   final TextEditingController _searchController =
       TextEditingController();
@@ -82,21 +84,21 @@ class _LogsScreenState extends State<LogsScreen> {
   }
 
  
-  @override
+ @override
 void initState() {
   super.initState();
 
-  // Start listening for RFID/NFC scan results.
   _rfidLogsListener.start();
-
-  // Start listening for IR activity.
   _irLogsListener.start();
+  _rfLogsListener.start();
 }
 
-  @override
+@override
 void dispose() {
   _rfidLogsListener.dispose();
   _irLogsListener.dispose();
+  _rfLogsListener.dispose();
+
   _searchController.dispose();
 
   super.dispose();
@@ -115,31 +117,46 @@ void dispose() {
     final now = DateTime.now();
 
     return logs.where((log) {
+      bool containsText(String? value) =>
+          value?.toLowerCase().contains(query) ?? false;
+
+      bool containsValue(Object? value) =>
+          value?.toString().toLowerCase().contains(query) ?? false;
+
       final matchesSearch =
           query.isEmpty ||
-          log.title.toLowerCase().contains(query) ||
-          log.description
-              .toLowerCase()
-              .contains(query) ||
-          log.module.label
-              .toLowerCase()
-              .contains(query) ||
-          (log.nickname
-                  ?.toLowerCase()
-                  .contains(query) ??
-              false) ||
-          (log.deviceName
-                  ?.toLowerCase()
-                  .contains(query) ??
-              false) ||
-          (log.cardType
-                  ?.toLowerCase()
-                  .contains(query) ??
-              false) ||
-          (log.protocol
-                  ?.toLowerCase()
-                  .contains(query) ??
-              false);
+          containsText(log.title) ||
+          containsText(log.description) ||
+          containsText(log.module.label) ||
+          containsText(log.nickname) ||
+          containsText(log.deviceName) ||
+          containsText(log.cardType) ||
+          containsText(log.protocol) ||
+          containsText(log.modulation) ||
+          containsText(log.buttonName) ||
+          containsText(log.action) ||
+          containsText(log.captureType) ||
+          containsText(log.requestId) ||
+          containsText(log.referenceId) ||
+          containsText(log.applianceId) ||
+          containsText(log.buttonId) ||
+          containsText(log.captureId) ||
+          containsText(log.protocolId) ||
+          containsText(log.address) ||
+          containsText(log.command) ||
+          containsText(log.value) ||
+          containsText(log.brand) ||
+          containsText(log.model) ||
+          containsText(log.category) ||
+          containsText(log.globalProfileId) ||
+          containsText(log.sourceFile) ||
+          containsText(log.source) ||
+          containsText(log.matchType) ||
+          containsText(log.triggeredBy) ||
+          containsValue(log.frequencyHz) ||
+          containsValue(log.bits) ||
+          containsValue(log.timingLength) ||
+          containsValue(log.buttonCount);
 
       final matchesModule =
           _selectedModule == null ||
@@ -149,6 +166,7 @@ void dispose() {
         log.timestamp,
         now,
       );
+      
 
       return matchesSearch &&
           matchesModule &&
@@ -186,6 +204,63 @@ void dispose() {
       }
 
       return false;
+    }
+  }
+
+  // ============================================================
+  // DELETE ALL LOGS
+  // ============================================================
+
+  Future<void> _confirmClearAll() async {
+    if (!widget.isStudentResearcher) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: const Text('Delete all logs?'),
+          content: const Text(
+            'This will permanently delete ALL CyberPulse logs for this device, '
+            'including logs outside the current filters. This action cannot be undone.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: Colors.redAccent,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Delete All'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    try {
+      await _logsService.clearLogs();
+
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('All logs deleted successfully'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Failed to delete all logs'),
+          duration: Duration(seconds: 2),
+        ),
+      );
     }
   }
 
@@ -506,6 +581,19 @@ void dispose() {
             ),
           ],
         ),
+
+        actions: [
+          if (widget.isStudentResearcher)
+            IconButton(
+              tooltip: 'Delete all logs',
+              icon: const Icon(
+                Icons.delete_sweep_outlined,
+                color: Colors.redAccent,
+              ),
+              onPressed: _confirmClearAll,
+            ),
+          const SizedBox(width: 8),
+        ],
 
        
       ),

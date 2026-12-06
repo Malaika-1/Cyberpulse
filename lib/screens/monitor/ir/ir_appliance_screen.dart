@@ -279,12 +279,16 @@ class _IrApplianceScreenState extends State<IrApplianceScreen> {
               children: [
                 if (widget.isStudentResearcher)
                   IconButton(
-                    tooltip: online
-                        ? 'Replay'
-                        : 'CyberPulse offline',
-                    onPressed: online
-                        ? () => _replayButton(button)
-                        : null,
+                    tooltip: button.captureType == 'database_parsed'
+                      ? 'Parsed signal — firmware adapter required'
+                      : online
+                          ? 'Replay'
+                          : 'CyberPulse offline',
+
+                  onPressed: online &&
+                          button.captureType != 'database_parsed'
+                      ? () => _replayButton(button)
+                      : null,
                     icon: const Icon(
                       Icons.play_arrow_rounded,
                     ),
@@ -425,12 +429,12 @@ class _IrApplianceScreenState extends State<IrApplianceScreen> {
       },
     );
 
-    controller.dispose();
-
-    if (buttonName == null ||
+   if (buttonName == null ||
         buttonName.trim().isEmpty) {
+      Future.delayed(const Duration(milliseconds: 300), controller.dispose);
       return;
     }
+    Future.delayed(const Duration(milliseconds: 300), controller.dispose);
 
     final cleanButtonName = buttonName.trim();
 
@@ -637,7 +641,7 @@ class _IrApplianceScreenState extends State<IrApplianceScreen> {
       },
     );
 
-    controller.dispose();
+    Future.delayed(const Duration(milliseconds: 300), controller.dispose);
 
     if (name == null ||
         name.trim().isEmpty) {

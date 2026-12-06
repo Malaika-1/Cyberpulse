@@ -370,7 +370,7 @@ class _IrButtonDetailScreenState
       },
     );
 
-    controller.dispose();
+   Future.delayed(const Duration(milliseconds: 300), controller.dispose);
 
     if (name == null ||
         name.trim().isEmpty) {

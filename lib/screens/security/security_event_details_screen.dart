@@ -3,8 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
-class SecurityEventDetailsScreen
-    extends StatelessWidget {
+class SecurityEventDetailsScreen extends StatefulWidget {
   final Map<String, dynamic> event;
 
   final bool isStudentResearcher;
@@ -25,6 +24,25 @@ class SecurityEventDetailsScreen
     required this.onDelete,
   });
 
+  @override
+  State<SecurityEventDetailsScreen> createState() =>
+      _SecurityEventDetailsScreenState();
+}
+
+class _SecurityEventDetailsScreenState
+    extends State<SecurityEventDetailsScreen> {
+  late bool _isAcknowledgedLocal;
+  bool _acknowledging = false;
+
+  Map<String, dynamic> get event => widget.event;
+  bool get isStudentResearcher => widget.isStudentResearcher;
+
+  @override
+  void initState() {
+    super.initState();
+    _isAcknowledgedLocal = _parseAcknowledged(event['acknowledged']);
+  }
+
   // ============================================================
   // HELPERS
   // ============================================================
@@ -37,8 +55,7 @@ class SecurityEventDetailsScreen
       return fallback;
     }
 
-    final text =
-        value.toString().trim();
+    final text = value.toString().trim();
 
     if (text.isEmpty) {
       return fallback;
@@ -48,13 +65,36 @@ class SecurityEventDetailsScreen
   }
 
   String _humanize(String value) {
+    switch (value) {
+      case 'eventId':
+        return 'Event ID';
+      case 'deviceId':
+        return 'Device ID';
+      case 'uid':
+        return 'Card UID';
+      case 'uidLength':
+        return 'UID Length';
+      case 'cardType':
+        return 'Card Type';
+      case 'captureType':
+        return 'Capture Type';
+      case 'frequencyMhz':
+        return 'Frequency (MHz)';
+      case 'rssiDbm':
+        return 'Signal Strength (RSSI)';
+      case 'rawData':
+        return 'Raw Data';
+      case 'detectionMode':
+        return 'Detection Mode';
+      case 'requiresInvestigation':
+        return 'Requires Investigation';
+    }
+
     return value
         .replaceAll('_', ' ')
         .replaceAll('-', ' ')
         .split(' ')
-        .where(
-          (word) => word.isNotEmpty,
-        )
+        .where((word) => word.isNotEmpty)
         .map(
           (word) =>
               '${word[0].toUpperCase()}'
@@ -64,31 +104,25 @@ class SecurityEventDetailsScreen
   }
 
   String _module() {
-    final raw =
-        event['module']
-            ?.toString()
-            .trim();
+    final raw = event['module']?.toString().trim();
 
-    if (raw == null ||
-        raw.isEmpty) {
+    if (raw == null || raw.isEmpty) {
       return 'Unknown Module';
     }
 
-    final lower =
-        raw.toLowerCase();
+    final lower = raw.toLowerCase();
 
-    if (lower.contains('rfid') ||
-        lower.contains('nfc')) {
+    if (lower.contains('rfid') || lower.contains('nfc')) {
       return 'RFID/NFC';
     }
 
-    if (lower.contains('infrared') ||
-        lower == 'ir') {
+    if (lower.contains('infrared') || lower == 'ir') {
       return 'Infrared';
     }
 
     if (lower.contains('sub-ghz') ||
         lower.contains('sub ghz') ||
+        lower.contains('subghz') ||
         lower == 'rf') {
       return 'Sub-GHz RF';
     }
@@ -103,10 +137,7 @@ class SecurityEventDetailsScreen
   }
 
   String _severity() {
-    final raw =
-        event['severity']
-            ?.toString()
-            .toLowerCase();
+    final raw = event['severity']?.toString().toLowerCase();
 
     switch (raw) {
       case 'critical':
@@ -127,26 +158,25 @@ class SecurityEventDetailsScreen
   }
 
   String _eventType() {
-    final raw =
-        event['type']
-            ?.toString()
-            .trim();
+    final raw = event['type']?.toString().trim();
 
-    if (raw == null ||
-        raw.isEmpty) {
+    if (raw == null || raw.isEmpty) {
       return 'Security Event';
     }
 
     switch (raw.toLowerCase()) {
       case 'rfid_unexpected_activity':
-        return 'Unexpected RFID/NFC Activity';
+      case 'rfid_unexpected_tag':
+        return 'Unexpected RFID/NFC Tag';
 
+      case 'ir_unexpected_signal':
       case 'infrared_unexpected_activity':
-        return 'Unexpected Infrared Activity';
+        return 'Unexpected Infrared Signal';
 
+      case 'rf_unexpected_transmission':
       case 'rf_unexpected_activity':
       case 'subghz_unexpected_activity':
-        return 'Unexpected RF Activity';
+        return 'Unexpected Sub-GHz RF Burst';
 
       case 'wifi_unexpected_activity':
         return 'Unexpected Wi-Fi Activity';
@@ -159,89 +189,64 @@ class SecurityEventDetailsScreen
     }
   }
 
-  bool _acknowledged() {
-    final value =
-        event['acknowledged'];
-
+  bool _parseAcknowledged(dynamic value) {
     if (value is bool) {
       return value;
     }
 
-    return value
-            ?.toString()
-            .toLowerCase() ==
-        'true';
+    return value?.toString().toLowerCase() == 'true';
   }
 
-  int _timestampMillis(
-    dynamic timestamp,
-  ) {
+  int _timestampMillis(dynamic timestamp) {
     if (timestamp == null) {
       return 0;
     }
 
+    int? rawInt;
     if (timestamp is int) {
-      return timestamp;
+      rawInt = timestamp;
+    } else if (timestamp is double) {
+      rawInt = timestamp.toInt();
+    } else {
+      rawInt = int.tryParse(timestamp.toString());
     }
 
-    if (timestamp is double) {
-      return timestamp.toInt();
+    if (rawInt != null) {
+      // Convert Unix seconds (from ESP32 getUnixTime) to milliseconds
+      if (rawInt > 0 && rawInt < 100000000000) {
+        return rawInt * 1000;
+      }
+      return rawInt;
     }
 
-    final parsed =
-        int.tryParse(
-      timestamp.toString(),
-    );
-
-    if (parsed != null) {
-      return parsed;
-    }
-
-    final date =
-        DateTime.tryParse(
-      timestamp.toString(),
-    );
-
-    return date?.millisecondsSinceEpoch ??
-        0;
+    final date = DateTime.tryParse(timestamp.toString());
+    return date?.millisecondsSinceEpoch ?? 0;
   }
 
   String _formattedTimestamp() {
-    final millis =
-        _timestampMillis(
-      event['timestamp'],
-    );
+    final millis = _timestampMillis(event['timestamp']);
 
     if (millis <= 0) {
       return 'Unknown time';
     }
 
-    final date =
-        DateTime.fromMillisecondsSinceEpoch(
-      millis,
-    );
+    final date = DateTime.fromMillisecondsSinceEpoch(millis);
 
-    return DateFormat(
-      'dd MMM yyyy • hh:mm a',
-    ).format(date);
+    return DateFormat('dd MMM yyyy • hh:mm a').format(date);
   }
 
   IconData _eventIcon() {
-    final module =
-        _module().toLowerCase();
+    final module = _module().toLowerCase();
 
-    if (module.contains('rfid') ||
-        module.contains('nfc')) {
+    if (module.contains('rfid') || module.contains('nfc')) {
       return Icons.contactless;
     }
 
-    if (module.contains('infrared') ||
-        module == 'ir') {
-      return Icons.wb_sunny_outlined;
+    if (module.contains('infrared') || module == 'ir') {
+      return Icons.settings_remote_outlined;
     }
 
-    if (module.contains('sub-ghz') ||
-        module.contains('rf')) {
+    if (module.contains('sub-ghz') || module.contains('rf')) {
       return Icons.cell_tower;
     }
 
@@ -264,43 +269,40 @@ class SecurityEventDetailsScreen
         return colors.error;
 
       case 'medium':
-        return brightness ==
-                Brightness.dark
-            ? const Color(
-                0xFFFFB020,
-              )
-            : const Color(
-                0xFFB77900,
-              );
+        return brightness == Brightness.dark
+            ? const Color(0xFFFFB020)
+            : const Color(0xFFB77900);
 
       case 'low':
-        return brightness ==
-                Brightness.dark
-            ? const Color(
-                0xFF00D68F,
-              )
-            : const Color(
-                0xFF00875A,
-              );
+        return brightness == Brightness.dark
+            ? const Color(0xFF00D68F)
+            : const Color(0xFF00875A);
 
       default:
         return colors.primary;
     }
   }
 
-  String _formatTechnicalValue(
-    dynamic value,
-  ) {
+  String _formatTechnicalValue(String key, dynamic value) {
     if (value == null) {
       return 'Not available';
     }
 
-    if (value is Map ||
-        value is List) {
+    if (key == 'frequencyMhz' && value is num) {
+      return '${value.toStringAsFixed(2)} MHz';
+    }
+
+    if (key == 'rssiDbm' && value is num) {
+      return '${value.toStringAsFixed(1)} dBm';
+    }
+
+    if (key == 'bits' && value is num) {
+      return '$value bits';
+    }
+
+    if (value is Map || value is List) {
       try {
-        return const JsonEncoder
-            .withIndent('  ')
-            .convert(value);
+        return const JsonEncoder.withIndent('  ').convert(value);
       } catch (_) {
         return value.toString();
       }
@@ -328,20 +330,24 @@ class SecurityEventDetailsScreen
   // TECHNICAL FIELDS
   // ============================================================
 
-  List<MapEntry<String, dynamic>>
-      _technicalFields() {
-    final fields =
-        <MapEntry<String, dynamic>>[];
+  List<MapEntry<String, dynamic>> _technicalFields() {
+    final fields = <MapEntry<String, dynamic>>[];
 
     const preferredKeys = [
       'eventId',
       'deviceId',
       'source',
       'frequency',
+      'frequencyMhz',
+      'rssiDbm',
+      'modulation',
       'uid',
       'uidLength',
       'cardType',
       'protocol',
+      'captureType',
+      'value',
+      'bits',
       'signalStrength',
       'rawData',
       'detectionMode',
@@ -362,14 +368,8 @@ class SecurityEventDetailsScreen
     final added = <String>{};
 
     for (final key in preferredKeys) {
-      if (event.containsKey(key)) {
-        fields.add(
-          MapEntry(
-            key,
-            event[key],
-          ),
-        );
-
+      if (event.containsKey(key) && event[key] != null) {
+        fields.add(MapEntry(key, event[key]));
         added.add(key);
       }
     }
@@ -390,96 +390,65 @@ class SecurityEventDetailsScreen
     return fields;
   }
 
+  Future<void> _handleAcknowledge() async {
+    if (_acknowledging || _isAcknowledgedLocal) return;
+
+    setState(() {
+      _acknowledging = true;
+    });
+
+    await widget.onAcknowledge(event);
+
+    if (!mounted) return;
+
+    setState(() {
+      _acknowledging = false;
+      _isAcknowledgedLocal = true;
+    });
+  }
+
   // ============================================================
   // BUILD
   // ============================================================
 
   @override
-  Widget build(
-    BuildContext context,
-  ) {
-    final theme =
-        Theme.of(context);
-
-    final colors =
-        theme.colorScheme;
-
-    final brightness =
-        theme.brightness;
-
-    final background =
-        theme.scaffoldBackgroundColor;
-
-    final card =
-        colors.surface;
-
-    final text =
-        colors.onSurface;
-
-    final muted =
-        colors.onSurface.withValues(
-      alpha: 0.62,
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final brightness = theme.brightness;
+    final background = theme.scaffoldBackgroundColor;
+    final card = colors.surface;
+    final text = colors.onSurface;
+    final muted = colors.onSurface.withValues(alpha: 0.62);
+    final border = colors.onSurface.withValues(
+      alpha: brightness == Brightness.dark ? 0.12 : 0.10,
     );
-
-    final border =
-        colors.onSurface.withValues(
-      alpha:
-          brightness ==
-                  Brightness.dark
-              ? 0.12
-              : 0.10,
-    );
-
-    final accent =
-        colors.primary;
-
-    final severityColor =
-        _severityColor(
-      colors,
-      brightness,
-    );
-
-    final acknowledged =
-        _acknowledged();
+    final accent = colors.primary;
+    final severityColor = _severityColor(colors, brightness);
+    final acknowledged = _isAcknowledgedLocal;
 
     return Scaffold(
-      backgroundColor:
-          background,
+      backgroundColor: background,
       appBar: AppBar(
-        backgroundColor:
-            background,
+        backgroundColor: background,
         elevation: 0,
         title: const Text(
           'Security Event',
-          style: TextStyle(
-            fontWeight:
-                FontWeight.w700,
-          ),
+          style: TextStyle(fontWeight: FontWeight.w700),
         ),
         actions: [
           if (isStudentResearcher)
             IconButton(
-              tooltip:
-                  'Event actions',
-              icon: const Icon(
-                Icons.more_vert,
-              ),
+              tooltip: 'Event actions',
+              icon: const Icon(Icons.more_vert),
               onPressed: () {
-                _showActions(
-                  context,
-                );
+                _showActions(context);
               },
             ),
         ],
       ),
       body: ListView(
-        padding:
-            const EdgeInsets.fromLTRB(
-          16,
-          8,
-          16,
-          32,
-        ),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
         children: [
           _buildHero(
             text,
@@ -488,16 +457,10 @@ class SecurityEventDetailsScreen
             severityColor,
             acknowledged,
           ),
-
-          const SizedBox(
-            height: 18,
-          ),
-
+          const SizedBox(height: 18),
           _buildSection(
-            title:
-                'Event Information',
-            icon:
-                Icons.info_outline,
+            title: 'Event Information',
+            icon: Icons.info_outline,
             card: card,
             border: border,
             text: text,
@@ -510,66 +473,45 @@ class SecurityEventDetailsScreen
                   text,
                   muted,
                 ),
-                _buildDivider(
-                  border,
-                ),
+                _buildDivider(border),
                 _buildInfoRow(
                   'Module',
                   _module(),
                   text,
                   muted,
                 ),
-                _buildDivider(
-                  border,
-                ),
+                _buildDivider(border),
                 _buildInfoRow(
                   'Severity',
                   _severity(),
                   text,
                   muted,
-                  valueColor:
-                      severityColor,
+                  valueColor: severityColor,
                 ),
-                _buildDivider(
-                  border,
-                ),
+                _buildDivider(border),
                 _buildInfoRow(
                   'Time',
                   _formattedTimestamp(),
                   text,
                   muted,
                 ),
-                _buildDivider(
-                  border,
-                ),
+                _buildDivider(border),
                 _buildInfoRow(
                   'Status',
-                  acknowledged
-                      ? 'Acknowledged'
-                      : 'Pending Review',
+                  acknowledged ? 'Acknowledged' : 'Pending Review',
                   text,
                   muted,
-                  valueColor:
-                      acknowledged
-                          ? const Color(
-                              0xFF00B87A,
-                            )
-                          : const Color(
-                              0xFFD38B00,
-                            ),
+                  valueColor: acknowledged
+                      ? const Color(0xFF00B87A)
+                      : const Color(0xFFD38B00),
                 ),
               ],
             ),
           ),
-
-          const SizedBox(
-            height: 18,
-          ),
-
+          const SizedBox(height: 18),
           _buildSection(
             title: 'Description',
-            icon:
-                Icons.description_outlined,
+            icon: Icons.description_outlined,
             card: card,
             border: border,
             text: text,
@@ -578,8 +520,7 @@ class SecurityEventDetailsScreen
               isStudentResearcher
                   ? _value(
                       event['description'],
-                      fallback:
-                          'No description available.',
+                      fallback: 'No description available.',
                     )
                   : _safeDescription(),
               style: TextStyle(
@@ -589,31 +530,23 @@ class SecurityEventDetailsScreen
               ),
             ),
           ),
-
-          const SizedBox(
-            height: 18,
-          ),
-
+          const SizedBox(height: 18),
           if (isStudentResearcher) ...[
             _buildSection(
-              title:
-                  'Technical Information',
-              icon: Icons
-                  .developer_board_outlined,
+              title: 'Technical Information',
+              icon: Icons.developer_board_outlined,
               card: card,
               border: border,
               text: text,
               muted: muted,
               child: Builder(
                 builder: (context) {
-                  final fields =
-                      _technicalFields();
+                  final fields = _technicalFields();
 
                   if (fields.isEmpty) {
                     return Text(
                       'No technical information available.',
-                      style:
-                          TextStyle(
+                      style: TextStyle(
                         color: muted,
                         fontSize: 12,
                       ),
@@ -621,8 +554,7 @@ class SecurityEventDetailsScreen
                   }
 
                   return Column(
-                    children:
-                        fields.map(
+                    children: fields.map(
                       (entry) {
                         return _buildTechnicalRow(
                           entry.key,
@@ -636,11 +568,7 @@ class SecurityEventDetailsScreen
                 },
               ),
             ),
-
-            const SizedBox(
-              height: 18,
-            ),
-
+            const SizedBox(height: 18),
             _buildInvestigationSection(
               card,
               border,
@@ -648,11 +576,7 @@ class SecurityEventDetailsScreen
               muted,
               brightness,
             ),
-
-            const SizedBox(
-              height: 18,
-            ),
-
+            const SizedBox(height: 18),
             _buildActionButtons(
               context,
               acknowledged,
@@ -683,27 +607,17 @@ class SecurityEventDetailsScreen
     bool acknowledged,
   ) {
     return Container(
-      padding:
-          const EdgeInsets.all(20),
+      padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        gradient:
-            LinearGradient(
+        gradient: LinearGradient(
           colors: [
-            severityColor.withValues(
-              alpha: 0.16,
-            ),
-            severityColor.withValues(
-              alpha: 0.04,
-            ),
+            severityColor.withValues(alpha: 0.16),
+            severityColor.withValues(alpha: 0.04),
           ],
         ),
-        borderRadius:
-            BorderRadius.circular(22),
+        borderRadius: BorderRadius.circular(22),
         border: Border.all(
-          color: severityColor
-              .withValues(
-            alpha: 0.25,
-          ),
+          color: severityColor.withValues(alpha: 0.25),
         ),
       ),
       child: Row(
@@ -711,57 +625,39 @@ class SecurityEventDetailsScreen
           Container(
             width: 58,
             height: 58,
-            decoration:
-                BoxDecoration(
-              color: severityColor
-                  .withValues(
-                alpha: 0.12,
-              ),
-              borderRadius:
-                  BorderRadius.circular(
-                17,
-              ),
+            decoration: BoxDecoration(
+              color: severityColor.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(17),
             ),
             child: Icon(
               _eventIcon(),
-              color:
-                  severityColor,
+              color: severityColor,
               size: 29,
             ),
           ),
-          const SizedBox(
-            width: 15,
-          ),
+          const SizedBox(width: 15),
           Expanded(
             child: Column(
-              crossAxisAlignment:
-                  CrossAxisAlignment
-                      .start,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   _eventType(),
                   style: TextStyle(
                     color: text,
                     fontSize: 17,
-                    fontWeight:
-                        FontWeight.w800,
+                    fontWeight: FontWeight.w800,
                   ),
                 ),
-                const SizedBox(
-                  height: 5,
-                ),
+                const SizedBox(height: 5),
                 Text(
                   _module(),
                   style: TextStyle(
                     color: accent,
                     fontSize: 12,
-                    fontWeight:
-                        FontWeight.w600,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
-                const SizedBox(
-                  height: 7,
-                ),
+                const SizedBox(height: 7),
                 Text(
                   _formattedTimestamp(),
                   style: TextStyle(
@@ -769,29 +665,19 @@ class SecurityEventDetailsScreen
                     fontSize: 11,
                   ),
                 ),
-                const SizedBox(
-                  height: 9,
-                ),
+                const SizedBox(height: 9),
                 Row(
                   children: [
                     _buildChip(
                       _severity(),
                       severityColor,
                     ),
-                    const SizedBox(
-                      width: 7,
-                    ),
+                    const SizedBox(width: 7),
                     _buildChip(
+                      acknowledged ? 'Acknowledged' : 'Needs Review',
                       acknowledged
-                          ? 'Acknowledged'
-                          : 'Needs Review',
-                      acknowledged
-                          ? const Color(
-                              0xFF00B87A,
-                            )
-                          : const Color(
-                              0xFFD38B00,
-                            ),
+                          ? const Color(0xFF00B87A)
+                          : const Color(0xFFD38B00),
                     ),
                   ],
                 ),
@@ -808,27 +694,20 @@ class SecurityEventDetailsScreen
     Color color,
   ) {
     return Container(
-      padding:
-          const EdgeInsets.symmetric(
+      padding: const EdgeInsets.symmetric(
         horizontal: 9,
         vertical: 5,
       ),
-      decoration:
-          BoxDecoration(
-        color:
-            color.withValues(
-          alpha: 0.10,
-        ),
-        borderRadius:
-            BorderRadius.circular(20),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(20),
       ),
       child: Text(
         label,
         style: TextStyle(
           color: color,
           fontSize: 9,
-          fontWeight:
-              FontWeight.w700,
+          fontWeight: FontWeight.w700,
         ),
       ),
     );
@@ -841,108 +720,58 @@ class SecurityEventDetailsScreen
   Future<void> _showActions(
     BuildContext context,
   ) async {
-    final colors =
-        Theme.of(context)
-            .colorScheme;
+    final colors = Theme.of(context).colorScheme;
+    final acknowledged = _isAcknowledgedLocal;
 
-    final acknowledged =
-        _acknowledged();
-
-    final action =
-        await showModalBottomSheet<
-            String>(
+    final action = await showModalBottomSheet<String>(
       context: context,
-      backgroundColor:
-          Colors.transparent,
+      backgroundColor: Colors.transparent,
       builder: (sheetContext) {
         return Container(
-          padding:
-              const EdgeInsets.fromLTRB(
-            16,
-            10,
-            16,
-            20,
-          ),
-          decoration:
-              BoxDecoration(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 20),
+          decoration: BoxDecoration(
             color: colors.surface,
-            borderRadius:
-                const BorderRadius.vertical(
-              top: Radius.circular(
-                25,
-              ),
+            borderRadius: const BorderRadius.vertical(
+              top: Radius.circular(25),
             ),
           ),
           child: SafeArea(
             top: false,
             child: Column(
-              mainAxisSize:
-                  MainAxisSize.min,
+              mainAxisSize: MainAxisSize.min,
               children: [
                 Container(
                   width: 40,
                   height: 4,
-                  decoration:
-                      BoxDecoration(
-                    color: colors
-                        .onSurface
-                        .withValues(
-                      alpha: 0.15,
-                    ),
-                    borderRadius:
-                        BorderRadius.circular(
-                      10,
-                    ),
+                  decoration: BoxDecoration(
+                    color: colors.onSurface.withValues(alpha: 0.15),
+                    borderRadius: BorderRadius.circular(10),
                   ),
                 ),
-
-                const SizedBox(
-                  height: 16,
-                ),
-
+                const SizedBox(height: 16),
                 if (!acknowledged)
                   ListTile(
-                    leading: const Icon(
-                      Icons
-                          .check_circle_outline,
-                    ),
-                    title: const Text(
-                      'Mark as acknowledged',
-                    ),
+                    leading: const Icon(Icons.check_circle_outline),
+                    title: const Text('Mark as acknowledged'),
                     onTap: () {
-                      Navigator.of(
-                        sheetContext,
-                      ).pop(
-                        'acknowledge',
-                      );
+                      Navigator.of(sheetContext).pop('acknowledge');
                     },
                   ),
-
                 ListTile(
                   leading: Icon(
                     Icons.delete_outline,
-                    color:
-                        colors.error,
+                    color: colors.error,
                   ),
                   title: Text(
                     'Delete Alert',
                     style: TextStyle(
-                      color:
-                          colors.error,
-                      fontWeight:
-                          FontWeight.w600,
+                      color: colors.error,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
-                  subtitle:
-                      const Text(
-                    'Permanently remove this event',
-                  ),
+                  subtitle: const Text('Permanently remove this event'),
                   onTap: () {
-                    Navigator.of(
-                      sheetContext,
-                    ).pop(
-                      'delete',
-                    );
+                    Navigator.of(sheetContext).pop('delete');
                   },
                 ),
               ],
@@ -957,15 +786,11 @@ class SecurityEventDetailsScreen
     }
 
     if (action == 'acknowledge') {
-      await onAcknowledge(
-        event,
-      );
+      await _handleAcknowledge();
     }
 
     if (action == 'delete') {
-      await onDelete(
-        event,
-      );
+      await widget.onDelete(event);
     }
   }
 
@@ -983,45 +808,30 @@ class SecurityEventDetailsScreen
     required Widget child,
   }) {
     return Container(
-      padding:
-          const EdgeInsets.all(17),
-      decoration:
-          BoxDecoration(
+      padding: const EdgeInsets.all(17),
+      decoration: BoxDecoration(
         color: card,
-        borderRadius:
-            BorderRadius.circular(19),
-        border: Border.all(
-          color: border,
-        ),
+        borderRadius: BorderRadius.circular(19),
+        border: Border.all(color: border),
       ),
       child: Column(
-        crossAxisAlignment:
-            CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Icon(
-                icon,
-                color: text,
-                size: 19,
-              ),
-              const SizedBox(
-                width: 9,
-              ),
+              Icon(icon, color: text, size: 19),
+              const SizedBox(width: 9),
               Text(
                 title,
                 style: TextStyle(
                   color: text,
                   fontSize: 14,
-                  fontWeight:
-                      FontWeight.w600,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
             ],
           ),
-          const SizedBox(
-            height: 16,
-          ),
+          const SizedBox(height: 16),
           child,
         ],
       ),
@@ -1040,13 +850,9 @@ class SecurityEventDetailsScreen
     Color? valueColor,
   }) {
     return Padding(
-      padding:
-          const EdgeInsets.symmetric(
-        vertical: 5,
-      ),
+      padding: const EdgeInsets.symmetric(vertical: 5),
       child: Row(
-        crossAxisAlignment:
-            CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SizedBox(
             width: 105,
@@ -1061,14 +867,11 @@ class SecurityEventDetailsScreen
           Expanded(
             child: Text(
               value,
-              textAlign:
-                  TextAlign.right,
+              textAlign: TextAlign.right,
               style: TextStyle(
-                color:
-                    valueColor ?? text,
+                color: valueColor ?? text,
                 fontSize: 12,
-                fontWeight:
-                    FontWeight.w600,
+                fontWeight: FontWeight.w600,
               ),
             ),
           ),
@@ -1088,51 +891,32 @@ class SecurityEventDetailsScreen
     Color muted,
   ) {
     return Padding(
-      padding:
-          const EdgeInsets.symmetric(
-        vertical: 8,
-      ),
+      padding: const EdgeInsets.symmetric(vertical: 8),
       child: Column(
-        crossAxisAlignment:
-            CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             _humanize(key),
             style: TextStyle(
               color: muted,
               fontSize: 11,
-              fontWeight:
-                  FontWeight.w500,
+              fontWeight: FontWeight.w500,
             ),
           ),
-          const SizedBox(
-            height: 5,
-          ),
+          const SizedBox(height: 5),
           Container(
             width: double.infinity,
-            padding:
-                const EdgeInsets.all(10),
-            decoration:
-                BoxDecoration(
-              color:
-                  muted.withValues(
-                alpha: 0.045,
-              ),
-              borderRadius:
-                  BorderRadius.circular(
-                10,
-              ),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: muted.withValues(alpha: 0.045),
+              borderRadius: BorderRadius.circular(10),
             ),
-            child:
-                SelectableText(
-              _formatTechnicalValue(
-                value,
-              ),
+            child: SelectableText(
+              _formatTechnicalValue(key, value),
               style: TextStyle(
                 color: text,
                 fontSize: 12,
-                fontWeight:
-                    FontWeight.w600,
+                fontWeight: FontWeight.w600,
                 height: 1.4,
               ),
             ),
@@ -1142,9 +926,7 @@ class SecurityEventDetailsScreen
     );
   }
 
-  Widget _buildDivider(
-    Color border,
-  ) {
+  Widget _buildDivider(Color border) {
     return Divider(
       height: 14,
       color: border,
@@ -1163,35 +945,23 @@ class SecurityEventDetailsScreen
     Brightness brightness,
   ) {
     final requires =
-        event['requiresInvestigation'] ==
-                true ||
+        event['requiresInvestigation'] == true ||
             event['requiresInvestigation']
                     ?.toString()
                     .toLowerCase() ==
                 'true';
 
     final color = requires
-        ? (brightness ==
-                Brightness.dark
-            ? const Color(
-                0xFFFFB020,
-              )
-            : const Color(
-                0xFFB77900,
-              ))
-        : (brightness ==
-                Brightness.dark
-            ? const Color(
-                0xFF00D68F,
-              )
-            : const Color(
-                0xFF00875A,
-              ));
+        ? (brightness == Brightness.dark
+            ? const Color(0xFFFFB020)
+            : const Color(0xFFB77900))
+        : (brightness == Brightness.dark
+            ? const Color(0xFF00D68F)
+            : const Color(0xFF00875A));
 
     return _buildSection(
       title: 'Investigation',
-      icon:
-          Icons.manage_search_outlined,
+      icon: Icons.manage_search_outlined,
       card: card,
       border: border,
       text: text,
@@ -1200,16 +970,12 @@ class SecurityEventDetailsScreen
         children: [
           Icon(
             requires
-                ? Icons
-                    .warning_amber_rounded
-                : Icons
-                    .check_circle_outline,
+                ? Icons.warning_amber_rounded
+                : Icons.check_circle_outline,
             color: color,
             size: 24,
           ),
-          const SizedBox(
-            width: 12,
-          ),
+          const SizedBox(width: 12),
           Expanded(
             child: Text(
               requires
@@ -1237,53 +1003,35 @@ class SecurityEventDetailsScreen
     ColorScheme colors,
   ) {
     return Column(
-      crossAxisAlignment:
-          CrossAxisAlignment.stretch,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (!acknowledged)
           FilledButton.icon(
-            onPressed: () async {
-              await onAcknowledge(
-                event,
-              );
-            },
-            icon: const Icon(
-              Icons
-                  .check_circle_outline,
-            ),
-            label: const Text(
-              'Acknowledge Alert',
-            ),
-            style:
-                FilledButton.styleFrom(
-              minimumSize:
-                  const Size.fromHeight(
-                52,
-              ),
-              backgroundColor:
-                  colors.primary,
-              foregroundColor:
-                  colors.onPrimary,
-              shape:
-                  RoundedRectangleBorder(
-                borderRadius:
-                    BorderRadius.circular(
-                  14,
-                ),
+            onPressed: _acknowledging ? null : _handleAcknowledge,
+            icon: _acknowledging
+                ? SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: colors.onPrimary,
+                    ),
+                  )
+                : const Icon(Icons.check_circle_outline),
+            label: const Text('Acknowledge Alert'),
+            style: FilledButton.styleFrom(
+              minimumSize: const Size.fromHeight(52),
+              backgroundColor: colors.primary,
+              foregroundColor: colors.onPrimary,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
               ),
             ),
           ),
-
-        if (!acknowledged)
-          const SizedBox(
-            height: 10,
-          ),
-
-        // Delete button is visible on the
-        // details screen for Student/Researcher.
+        if (!acknowledged) const SizedBox(height: 10),
         OutlinedButton.icon(
           onPressed: () async {
-            await onDelete(event);
+            await widget.onDelete(event);
           },
           icon: Icon(
             Icons.delete_outline,
@@ -1291,28 +1039,15 @@ class SecurityEventDetailsScreen
           ),
           label: Text(
             'Delete Alert',
-            style: TextStyle(
-              color: colors.error,
-            ),
+            style: TextStyle(color: colors.error),
           ),
-          style:
-              OutlinedButton.styleFrom(
-            minimumSize:
-                const Size.fromHeight(
-              52,
-            ),
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size.fromHeight(52),
             side: BorderSide(
-              color: colors.error
-                  .withValues(
-                alpha: 0.45,
-              ),
+              color: colors.error.withValues(alpha: 0.45),
             ),
-            shape:
-                RoundedRectangleBorder(
-              borderRadius:
-                  BorderRadius.circular(
-                14,
-              ),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
             ),
           ),
         ),
@@ -1332,52 +1067,36 @@ class SecurityEventDetailsScreen
     Color accent,
   ) {
     return Container(
-      padding:
-          const EdgeInsets.all(17),
-      decoration:
-          BoxDecoration(
-        color:
-            accent.withValues(
-          alpha: 0.06,
-        ),
-        borderRadius:
-            BorderRadius.circular(18),
+      padding: const EdgeInsets.all(17),
+      decoration: BoxDecoration(
+        color: accent.withValues(alpha: 0.06),
+        borderRadius: BorderRadius.circular(18),
         border: Border.all(
-          color:
-              accent.withValues(
-            alpha: 0.18,
-          ),
+          color: accent.withValues(alpha: 0.18),
         ),
       ),
       child: Row(
-        crossAxisAlignment:
-            CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Icon(
             Icons.lock_outline,
             color: accent,
             size: 22,
           ),
-          const SizedBox(
-            width: 12,
-          ),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
-              crossAxisAlignment:
-                  CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   'Technical Details Restricted',
                   style: TextStyle(
                     color: text,
                     fontSize: 13,
-                    fontWeight:
-                        FontWeight.w700,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
-                const SizedBox(
-                  height: 6,
-                ),
+                const SizedBox(height: 6),
                 Text(
                   'Device identifiers, raw signal data, '
                   'UIDs, frequencies, protocol details, '

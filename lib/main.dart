@@ -1,3 +1,4 @@
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -11,21 +12,53 @@ import 'screens/auth/signup.dart';
 import 'screens/auth/email_verification_screen.dart';
 import 'screens/dashboard/dashboard.dart';
 import 'services/app_preferences_service.dart';
+import 'services/notification_service.dart'; 
 
+import 'package:firebase_messaging/firebase_messaging.dart';
+
+  
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-
-  await Firebase.initializeApp(
-    options: DefaultFirebaseOptions.currentPlatform,
-  );
-
-  if (kIsWeb) {
+  
+  await Firebase.initializeApp( 
+    options: DefaultFirebaseOptions.currentPlatform,  
+  ); 
+  FirebaseMessaging.onBackgroundMessage( 
+  firebaseMessagingBackgroundHandler,  
+); 
+  
+  if (kIsWeb) { 
     await FirebaseAuth.instance.setPersistence(
       Persistence.LOCAL,
     );
-  }
-
+  }  
+  
   await AppPreferencesService.instance.init();
+
+  // Initialize notification service.
+  try {
+    await NotificationService.instance.initialize();
+
+    // Request permission to display notifications.
+    final permissionGranted =
+        await NotificationService.instance.requestPermission();
+
+    debugPrint(
+      'Notification permission granted: $permissionGranted',
+    );
+
+    // Retrieve FCM token on supported native platforms.
+    if (!kIsWeb) {
+      final token =
+          await NotificationService.instance.getFcmToken();
+
+      if (token != null) {
+        debugPrint('CyberPulse FCM token: $token');
+      }
+    }
+  } catch (e) {
+    debugPrint('Notification initialization error: $e');
+  }
 
   runApp(const CyberPulseApp());
 }

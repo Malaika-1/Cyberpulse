@@ -1,3 +1,4 @@
+
 import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
@@ -13,89 +14,59 @@ class DevicePairingScreen extends StatefulWidget {
 }
 
 class _DevicePairingScreenState extends State<DevicePairingScreen> {
-  // ============================================================
   // FIREBASE
-  // ============================================================
 
   final FirebaseAuth _auth = FirebaseAuth.instance;
   final FirebaseDatabase _database = FirebaseDatabase.instance;
 
-  // ============================================================
   // DEVICE
-  // ============================================================
 
   static const String defaultDeviceId = 'esp32_CP_DEVICE';
 
   final TextEditingController _deviceIdController =
-      TextEditingController(
-    text: defaultDeviceId,
-  );
+      TextEditingController(text: defaultDeviceId);
 
   String? _deviceId;
   Map<dynamic, dynamic>? _deviceData;
 
-  // ============================================================
   // STATE
-  // ============================================================
 
   bool _loading = true;
   bool _saving = false;
   bool _connected = false;
 
-  // ============================================================
-  // FIREBASE LISTENER
-  // ============================================================
+  // LISTENERS
 
   StreamSubscription<DatabaseEvent>? _deviceSubscription;
-
-  // ============================================================
-  // STATUS TIMER
-  // ============================================================
-
   Timer? _statusTimer;
 
   static const int deviceOnlineTimeoutSeconds = 30;
 
-  // ============================================================
   // THEME
-  // ============================================================
 
   ThemeData get _theme => Theme.of(context);
-
   ColorScheme get _colors => _theme.colorScheme;
 
-  bool get _isDark =>
-      _theme.brightness == Brightness.dark;
-
-  Color get _background =>
-      _theme.scaffoldBackgroundColor;
-
-  Color get _card =>
-      _colors.surface;
+  bool get _isDark => _theme.brightness == Brightness.dark;
+  Color get _background => _theme.scaffoldBackgroundColor;
+  Color get _card => _colors.surface;
 
   Color get _field => _isDark
       ? const Color(0xFF151E31)
       : const Color(0xFFF0F4F5);
 
-  Color get _accent =>
-      _colors.primary;
-
-  Color get _secondary =>
-      _colors.secondary;
-
-  Color get _text =>
-      _colors.onSurface;
+  Color get _accent => _colors.primary;
+  Color get _secondary => _colors.secondary;
+  Color get _text => _colors.onSurface;
 
   Color get _muted =>
       _colors.onSurface.withValues(alpha: 0.62);
 
-  Color get _border =>
-      _colors.onSurface.withValues(
+  Color get _border => _colors.onSurface.withValues(
         alpha: _isDark ? 0.055 : 0.10,
       );
 
-  Color get _dividerColor =>
-      _colors.onSurface.withValues(
+  Color get _dividerColor => _colors.onSurface.withValues(
         alpha: _isDark ? 0.045 : 0.08,
       );
 
@@ -111,9 +82,7 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
       ? const Color(0xFFFF6B6B)
       : const Color(0xFFD32F2F);
 
-  // ============================================================
   // INIT
-  // ============================================================
 
   @override
   void initState() {
@@ -133,56 +102,73 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
     );
   }
 
-  // ============================================================
   // DISPOSE
-  // ============================================================
 
   @override
   void dispose() {
     _deviceSubscription?.cancel();
     _statusTimer?.cancel();
     _deviceIdController.dispose();
-
     super.dispose();
   }
 
-  // ============================================================
   // LOAD USER DEVICE
-  // ============================================================
 
   Future<void> _loadDevice() async {
     try {
       final user = _auth.currentUser;
 
       if (user == null) {
-        if (!mounted) return;
-
-        setState(() {
-          _loading = false;
-        });
-
+        if (mounted) {
+          setState(() => _loading = false);
+        }
         return;
       }
 
-      final userSnapshot =
-          await _database.ref('users/${user.uid}').get();
-
-      final data = userSnapshot.value;
+      final snapshot = await _database
+          .ref('users/${user.uid}/device')
+          .get();
 
       String? savedDeviceId;
 
-      if (data is Map) {
+      if (snapshot.value is Map) {
+        final data = Map<dynamic, dynamic>.from(
+          snapshot.value as Map,
+        );
+
         savedDeviceId = data['deviceId']?.toString();
+      }
+
+      // Migrate old deviceId structure if necessary.
+      if (savedDeviceId == null || savedDeviceId.isEmpty) {
+        final legacy = await _database
+            .ref('users/${user.uid}/deviceId')
+            .get();
+
+        savedDeviceId = legacy.value?.toString();
+
+        if (savedDeviceId != null &&
+            savedDeviceId.isNotEmpty) {
+          await _database
+              .ref('users/${user.uid}/device')
+              .set({
+            'deviceId': savedDeviceId,
+            'name': 'CyberPulse',
+            'pairedAt': ServerValue.timestamp,
+          });
+
+          await _database
+              .ref('users/${user.uid}/deviceId')
+              .remove();
+        }
       }
 
       if (savedDeviceId != null &&
           savedDeviceId.isNotEmpty) {
         _deviceId = savedDeviceId;
-
         _deviceIdController.text = savedDeviceId;
 
         await _loadDeviceData(savedDeviceId);
-
         _listenToDevice(savedDeviceId);
       }
     } catch (e) {
@@ -191,18 +177,13 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
 
     if (!mounted) return;
 
-    setState(() {
-      _loading = false;
-    });
+    setState(() => _loading = false);
   }
 
-  // ============================================================
   // LOAD DEVICE DATA
-  // ============================================================
+  // Keeping the existing ESP32 status path temporarily.
 
-  Future<void> _loadDeviceData(
-    String deviceId,
-  ) async {
+  Future<void> _loadDeviceData(String deviceId) async {
     try {
       final snapshot =
           await _database.ref('devices/$deviceId').get();
@@ -221,9 +202,7 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
       final value = snapshot.value;
 
       if (value is Map) {
-        _deviceData =
-            Map<dynamic, dynamic>.from(value);
-
+        _deviceData = Map<dynamic, dynamic>.from(value);
         _updateConnectionFromLastSeen();
       }
     } catch (e) {
@@ -231,19 +210,13 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
 
       if (!mounted) return;
 
-      setState(() {
-        _connected = false;
-      });
+      setState(() => _connected = false);
     }
   }
 
-  // ============================================================
-  // REAL-TIME DEVICE LISTENER
-  // ============================================================
+  // DEVICE LISTENER
 
-  void _listenToDevice(
-    String deviceId,
-  ) {
+  void _listenToDevice(String deviceId) {
     _deviceSubscription?.cancel();
 
     final ref = _database.ref('devices/$deviceId');
@@ -259,7 +232,6 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
             _deviceData = null;
             _connected = false;
           });
-
           return;
         }
 
@@ -267,135 +239,140 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
 
         if (value is Map) {
           setState(() {
-            _deviceData =
-                Map<dynamic, dynamic>.from(value);
-
+            _deviceData = Map<dynamic, dynamic>.from(value);
             _updateConnectionFromLastSeen();
           });
         }
       },
       onError: (error) {
-        debugPrint(
-          'Device listener error: $error',
-        );
+        debugPrint('Device listener error: $error');
 
         if (!mounted) return;
 
-        setState(() {
-          _connected = false;
-        });
+        setState(() => _connected = false);
       },
     );
   }
 
-  // ============================================================
   // CONNECTION STATUS
-  // ============================================================
 
   void _updateConnectionFromLastSeen() {
-    final lastSeen =
-        _parseTimestamp(_deviceData?['lastSeen']);
+    final lastSeen = _parseTimestamp(
+      _deviceData?['lastSeen'],
+    );
 
     if (lastSeen == null) {
       _connected = false;
       return;
     }
 
-    final difference =
-        DateTime.now().difference(lastSeen);
+    final difference = DateTime.now().difference(lastSeen);
 
-    if (difference.isNegative) {
-      _connected = false;
-      return;
-    }
-
-    _connected =
-        difference.inSeconds <=
-        deviceOnlineTimeoutSeconds;
+    _connected = !difference.isNegative &&
+        difference.inSeconds <= deviceOnlineTimeoutSeconds;
   }
 
-  // ============================================================
   // PAIR DEVICE
-  // ============================================================
 
   Future<void> _pairDevice() async {
-    final deviceId =
-        _deviceIdController.text.trim();
+    final deviceId = _deviceIdController.text.trim();
 
     if (deviceId.isEmpty) {
-      _showMessage(
-        'Enter a device ID.',
-        isError: true,
-      );
+      _showMessage('Enter a device ID.', isError: true);
       return;
     }
 
     final user = _auth.currentUser;
 
     if (user == null) {
-      _showMessage(
-        'Please sign in again.',
-        isError: true,
-      );
+      _showMessage('Please sign in again.', isError: true);
       return;
     }
 
+    if (!RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(deviceId)) {
+      _showMessage('Invalid device ID format.', isError: true);
+      return;
+    }
+
+    setState(() => _saving = true);
+
+    final userDeviceRef =
+        _database.ref('users/${user.uid}/device');
+
+    final ownerRef =
+        _database.ref('cyberpulse/devices/$deviceId/ownerUid');
+
     try {
-      setState(() {
-        _saving = true;
-      });
+      // Check whether this user already has another device.
+      final existingUserDevice = await userDeviceRef.get();
 
-      final deviceSnapshot =
-          await _database.ref('devices/$deviceId').get();
-
-      if (!deviceSnapshot.exists) {
-        if (!mounted) return;
-
-        setState(() {
-          _saving = false;
-        });
-
-        _showMessage(
-          'Device was not found in CyberPulse.',
-          isError: true,
+      if (existingUserDevice.value is Map) {
+        final existing = Map<dynamic, dynamic>.from(
+          existingUserDevice.value as Map,
         );
 
-        return;
+        final existingId = existing['deviceId']?.toString();
+
+        if (existingId != null &&
+            existingId.isNotEmpty &&
+            existingId != deviceId) {
+          throw Exception(
+            'You already have another device paired. Unpair it first.',
+          );
+        }
       }
 
-      final userDeviceRef =
-          _database.ref(
-        'users/${user.uid}/deviceId',
+      // Atomically claim device ownership.
+      final transaction = await ownerRef.runTransaction(
+        (currentData) {
+          if (currentData == null ||
+              currentData.toString() == user.uid) {
+            return Transaction.success(user.uid);
+          }
+
+          return Transaction.abort();
+        },
       );
 
-      await userDeviceRef.set(deviceId);
+      if (!transaction.committed) {
+        throw Exception(
+          'This device is already paired with another account.',
+        );
+      }
+
+      // Save the user's device association.
+      await userDeviceRef.set({
+        'deviceId': deviceId,
+        'name': 'CyberPulse',
+        'pairedAt': ServerValue.timestamp,
+      });
+
+      // Remove old association.
+      await _database
+          .ref('users/${user.uid}/deviceId')
+          .remove();
 
       _deviceId = deviceId;
 
-      await _loadDeviceData(deviceId);
+      await _deviceSubscription?.cancel();
+      _deviceSubscription = null;
 
+      await _loadDeviceData(deviceId);
       _listenToDevice(deviceId);
 
       if (!mounted) return;
 
-      setState(() {
-        _saving = false;
-      });
+      setState(() => _saving = false);
 
-      _showMessage(
-        'CyberPulse device paired successfully.',
-      );
+      _showMessage('CyberPulse device paired successfully.');
     } on FirebaseException catch (e) {
       debugPrint(
-        'Pairing Firebase error: '
-        '${e.code} - ${e.message}',
+        'Pairing Firebase error: ${e.code} - ${e.message}',
       );
 
       if (!mounted) return;
 
-      setState(() {
-        _saving = false;
-      });
+      setState(() => _saving = false);
 
       _showMessage(
         e.message ?? 'Unable to pair device.',
@@ -406,20 +383,16 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
 
       if (!mounted) return;
 
-      setState(() {
-        _saving = false;
-      });
+      setState(() => _saving = false);
 
       _showMessage(
-        'Unable to pair device.',
+        e.toString().replaceFirst('Exception: ', ''),
         isError: true,
       );
     }
   }
 
-  // ============================================================
   // UNPAIR DEVICE
-  // ============================================================
 
   Future<void> _unpairDevice() async {
     final confirmed = await showDialog<bool>(
@@ -443,9 +416,7 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
           content: Text(
             'This will remove the device association from your CyberPulse account. It will not erase the device itself.',
             style: TextStyle(
-              color: colors.onSurface.withValues(
-                alpha: 0.62,
-              ),
+              color: colors.onSurface.withValues(alpha: 0.62),
               height: 1.5,
             ),
           ),
@@ -456,9 +427,7 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
               child: Text(
                 'Cancel',
                 style: TextStyle(
-                  color: colors.onSurface.withValues(
-                    alpha: 0.62,
-                  ),
+                  color: colors.onSurface.withValues(alpha: 0.62),
                 ),
               ),
             ),
@@ -481,20 +450,43 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
     if (confirmed != true) return;
 
     final user = _auth.currentUser;
+    final deviceId = _deviceId;
 
-    if (user == null) return;
+    if (user == null || deviceId == null) return;
 
     try {
-      setState(() {
-        _saving = true;
-      });
+      setState(() => _saving = true);
 
+      final ownerRef =
+          _database.ref('cyberpulse/devices/$deviceId/ownerUid');
+
+      // Only remove the ownership record if it belongs to this user.
+      final transaction = await ownerRef.runTransaction(
+        (currentData) {
+          if (currentData?.toString() == user.uid) {
+            return Transaction.success(null);
+          }
+
+          return Transaction.abort();
+        },
+      );
+
+      if (!transaction.committed) {
+        throw Exception(
+          'Device ownership could not be verified. Contact support.',
+        );
+      }
+
+      await _database
+          .ref('users/${user.uid}/device')
+          .remove();
+
+      // Remove any legacy association.
       await _database
           .ref('users/${user.uid}/deviceId')
           .remove();
 
       await _deviceSubscription?.cancel();
-
       _deviceSubscription = null;
 
       if (!mounted) return;
@@ -508,25 +500,32 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
       });
 
       _showMessage('Device unpaired.');
+    } on FirebaseException catch (e) {
+      debugPrint('Unpair Firebase error: ${e.code} - ${e.message}');
+
+      if (!mounted) return;
+
+      setState(() => _saving = false);
+
+      _showMessage(
+        e.message ?? 'Unable to unpair device.',
+        isError: true,
+      );
     } catch (e) {
       debugPrint('Unpair error: $e');
 
       if (!mounted) return;
 
-      setState(() {
-        _saving = false;
-      });
+      setState(() => _saving = false);
 
       _showMessage(
-        'Unable to unpair device.',
+        e.toString().replaceFirst('Exception: ', ''),
         isError: true,
       );
     }
   }
 
-  // ============================================================
   // REFRESH
-  // ============================================================
 
   Future<void> _refresh() async {
     if (_deviceId == null) {
@@ -541,9 +540,7 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
     setState(() {});
   }
 
-  // ============================================================
-  // PARSE TIMESTAMP
-  // ============================================================
+  // TIMESTAMP PARSING
 
   DateTime? _parseTimestamp(dynamic value) {
     if (value == null) return null;
@@ -556,45 +553,33 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
       return _timestampFromNumber(value.toInt());
     }
 
-    final parsed = int.tryParse(
-      value.toString(),
-    );
+    final parsed = int.tryParse(value.toString());
 
     if (parsed != null) {
       return _timestampFromNumber(parsed);
     }
 
-    return DateTime.tryParse(
-      value.toString(),
-    );
+    return DateTime.tryParse(value.toString());
   }
 
   DateTime _timestampFromNumber(int value) {
     if (value < 1000000000000) {
-      return DateTime.fromMillisecondsSinceEpoch(
-        value * 1000,
-      );
+      return DateTime.fromMillisecondsSinceEpoch(value * 1000);
     }
 
     return DateTime.fromMillisecondsSinceEpoch(value);
   }
 
-  // ============================================================
-  // FORMAT LAST SEEN
-  // ============================================================
+  // LAST SEEN
 
   String _formatLastSeen(dynamic value) {
     final timestamp = _parseTimestamp(value);
 
-    if (timestamp == null) {
-      return 'Not available';
-    }
+    if (timestamp == null) return 'Not available';
 
-    final difference =
-        DateTime.now().difference(timestamp);
+    final difference = DateTime.now().difference(timestamp);
 
-    if (difference.isNegative ||
-        difference.inSeconds < 10) {
+    if (difference.isNegative || difference.inSeconds < 10) {
       return 'Just now';
     }
 
@@ -613,9 +598,7 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
     return '${difference.inDays}d ago';
   }
 
-  // ============================================================
   // MESSAGE
-  // ============================================================
 
   void _showMessage(
     String message, {
@@ -623,17 +606,14 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
   }) {
     if (!mounted) return;
 
-    ScaffoldMessenger.of(context)
-        .hideCurrentSnackBar();
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
 
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
           message,
           style: TextStyle(
-            color: isError
-                ? Colors.white
-                : _text,
+            color: isError ? Colors.white : _text,
           ),
         ),
         behavior: SnackBarBehavior.floating,
@@ -646,9 +626,7 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
     );
   }
 
-  // ============================================================
   // BUILD
-  // ============================================================
 
   @override
   Widget build(BuildContext context) {
@@ -674,50 +652,41 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
               ),
             ),
           ],
-
           SafeArea(
             child: _loading
                 ? Center(
-                    child: CircularProgressIndicator(
-                      color: _accent,
-                    ),
+                    child: CircularProgressIndicator(color: _accent),
                   )
                 : RefreshIndicator(
                     color: _accent,
                     backgroundColor: _card,
                     onRefresh: _refresh,
                     child: CustomScrollView(
-                      physics:
-                          const AlwaysScrollableScrollPhysics(
+                      physics: const AlwaysScrollableScrollPhysics(
                         parent: BouncingScrollPhysics(),
                       ),
                       slivers: [
                         SliverToBoxAdapter(
                           child: _header(context),
                         ),
-
                         SliverToBoxAdapter(
                           child: _connectionCard(),
                         ),
-
                         SliverToBoxAdapter(
                           child: _section(
                             title: 'DEVICE ID',
                             child: Padding(
-                              padding:
-                                  const EdgeInsets.all(16),
+                              padding: const EdgeInsets.all(16),
                               child: Column(
                                 children: [
                                   TextField(
-                                    controller:
-                                        _deviceIdController,
+                                    controller: _deviceIdController,
                                     enabled: !_saving,
                                     style: TextStyle(
                                       color: _text,
                                       fontSize: 13,
                                     ),
-                                    decoration:
-                                        _inputDecoration(
+                                    decoration: _inputDecoration(
                                       'esp32_CP_DEVICE',
                                       Icons.memory_outlined,
                                     ),
@@ -726,11 +695,9 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
                                   SizedBox(
                                     width: double.infinity,
                                     height: 50,
-                                    child:
-                                        ElevatedButton.icon(
-                                      onPressed: _saving
-                                          ? null
-                                          : _pairDevice,
+                                    child: ElevatedButton.icon(
+                                      onPressed:
+                                          _saving ? null : _pairDevice,
                                       icon: const Icon(
                                         Icons.link,
                                         size: 19,
@@ -742,29 +709,20 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
                                                 ? 'Pair Device'
                                                 : 'Update Pairing',
                                         style: const TextStyle(
-                                          fontWeight:
-                                              FontWeight.w800,
+                                          fontWeight: FontWeight.w800,
                                         ),
                                       ),
-                                      style:
-                                          ElevatedButton.styleFrom(
-                                        backgroundColor:
-                                            _accent,
-                                        foregroundColor:
-                                            _isDark
-                                                ? Colors.black
-                                                : Colors.white,
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: _accent,
+                                        foregroundColor: _isDark
+                                            ? Colors.black
+                                            : Colors.white,
                                         disabledBackgroundColor:
-                                            _accent.withValues(
-                                          alpha: 0.35,
-                                        ),
+                                            _accent.withValues(alpha: 0.35),
                                         elevation: 0,
-                                        shape:
-                                            RoundedRectangleBorder(
+                                        shape: RoundedRectangleBorder(
                                           borderRadius:
-                                              BorderRadius.circular(
-                                            14,
-                                          ),
+                                              BorderRadius.circular(14),
                                         ),
                                       ),
                                     ),
@@ -774,7 +732,6 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
                             ),
                           ),
                         ),
-
                         if (_deviceId != null)
                           SliverToBoxAdapter(
                             child: _section(
@@ -782,24 +739,18 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
                               child: _deviceInformation(),
                             ),
                           ),
-
                         if (_deviceId != null)
                           SliverToBoxAdapter(
                             child: Padding(
-                              padding:
-                                  const EdgeInsets.fromLTRB(
-                                22,
-                                24,
-                                22,
-                                35,
+                              padding: const EdgeInsets.fromLTRB(
+                                22, 24, 22, 35,
                               ),
                               child: SizedBox(
                                 width: double.infinity,
                                 height: 50,
                                 child: OutlinedButton.icon(
-                                  onPressed: _saving
-                                      ? null
-                                      : _unpairDevice,
+                                  onPressed:
+                                      _saving ? null : _unpairDevice,
                                   icon: const Icon(
                                     Icons.link_off,
                                     size: 19,
@@ -807,24 +758,17 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
                                   label: const Text(
                                     'Unpair Device',
                                     style: TextStyle(
-                                      fontWeight:
-                                          FontWeight.w700,
+                                      fontWeight: FontWeight.w700,
                                     ),
                                   ),
-                                  style:
-                                      OutlinedButton.styleFrom(
+                                  style: OutlinedButton.styleFrom(
                                     foregroundColor: _danger,
                                     side: BorderSide(
-                                      color: _danger.withValues(
-                                        alpha: 0.30,
-                                      ),
+                                      color: _danger.withValues(alpha: 0.30),
                                     ),
-                                    shape:
-                                        RoundedRectangleBorder(
+                                    shape: RoundedRectangleBorder(
                                       borderRadius:
-                                          BorderRadius.circular(
-                                        14,
-                                      ),
+                                          BorderRadius.circular(14),
                                     ),
                                   ),
                                 ),
@@ -840,21 +784,13 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
     );
   }
 
-  // ============================================================
   // CONNECTION CARD
-  // ============================================================
 
   Widget _connectionCard() {
-    final lastSeen =
-        _parseTimestamp(_deviceData?['lastSeen']);
+    final lastSeen = _parseTimestamp(_deviceData?['lastSeen']);
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        22,
-        10,
-        22,
-        0,
-      ),
+      padding: const EdgeInsets.fromLTRB(22, 10, 22, 0),
       child: Container(
         padding: const EdgeInsets.all(19),
         decoration: BoxDecoration(
@@ -883,18 +819,14 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
                     _connected
                         ? Icons.wifi_rounded
                         : Icons.wifi_off_rounded,
-                    color:
-                        _connected ? _onlineColor : _muted,
+                    color: _connected ? _onlineColor : _muted,
                     size: 26,
                   ),
                 ),
-
                 const SizedBox(width: 14),
-
                 Expanded(
                   child: Column(
-                    crossAxisAlignment:
-                        CrossAxisAlignment.start,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
                         _deviceId == null
@@ -924,7 +856,6 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
                     ],
                   ),
                 ),
-
                 Container(
                   width: 11,
                   height: 11,
@@ -938,8 +869,7 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
                     boxShadow: _connected
                         ? [
                             BoxShadow(
-                              color: _onlineColor
-                                  .withValues(alpha: 0.45),
+                              color: _onlineColor.withValues(alpha: 0.45),
                               blurRadius: 10,
                             ),
                           ]
@@ -948,9 +878,7 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
                 ),
               ],
             ),
-
             const SizedBox(height: 15),
-
             Container(
               padding: const EdgeInsets.symmetric(
                 horizontal: 14,
@@ -977,21 +905,15 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
                               : _offlineColor,
                     ),
                   ),
-
                   _statusDivider(),
-
                   Expanded(
                     child: _miniStatus(
                       'CONNECTION',
-                      _deviceData?['connection']
-                              ?.toString() ??
-                          'Unknown',
+                      _deviceData?['connection']?.toString() ?? 'Unknown',
                       _text,
                     ),
                   ),
-
                   _statusDivider(),
-
                   Expanded(
                     child: _miniStatus(
                       'LAST SEEN',
@@ -1010,9 +932,7 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
     );
   }
 
-  // ============================================================
   // MINI STATUS
-  // ============================================================
 
   Widget _miniStatus(
     String title,
@@ -1054,9 +974,7 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
     );
   }
 
-  // ============================================================
   // DEVICE INFORMATION
-  // ============================================================
 
   Widget _deviceInformation() {
     final data = _deviceData ?? {};
@@ -1080,8 +998,7 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
         _infoTile(
           Icons.wifi_outlined,
           'Connection',
-          data['connection']?.toString() ??
-              'Not available',
+          data['connection']?.toString() ?? 'Not available',
         ),
         _divider(),
         _infoTile(
@@ -1107,36 +1024,27 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
         _infoTile(
           Icons.access_time_outlined,
           'Last Seen',
-          _formatLastSeen(
-            data['lastSeen'],
-          ),
+          _formatLastSeen(data['lastSeen']),
         ),
       ],
     );
   }
 
-  // ============================================================
   // INFO TILE
-  // ============================================================
 
   Widget _infoTile(
     IconData icon,
     String title,
     String value,
   ) {
-    final bool isStatus =
-        title == 'Device Status';
+    final bool isStatus = title == 'Device Status';
 
     final Color iconColor = isStatus
-        ? (_connected
-            ? _onlineColor
-            : _offlineColor)
+        ? (_connected ? _onlineColor : _offlineColor)
         : _accent;
 
     final Color valueColor = isStatus
-        ? (_connected
-            ? _onlineColor
-            : _offlineColor)
+        ? (_connected ? _onlineColor : _offlineColor)
         : _text;
 
     return Padding(
@@ -1159,13 +1067,10 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
               size: 20,
             ),
           ),
-
           const SizedBox(width: 13),
-
           Expanded(
             child: Column(
-              crossAxisAlignment:
-                  CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   title,
@@ -1193,24 +1098,16 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
     );
   }
 
-  // ============================================================
   // SECTION
-  // ============================================================
 
   Widget _section({
     required String title,
     required Widget child,
   }) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        22,
-        24,
-        22,
-        0,
-      ),
+      padding: const EdgeInsets.fromLTRB(22, 24, 22, 0),
       child: Column(
-        crossAxisAlignment:
-            CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Padding(
             padding: const EdgeInsets.only(left: 4),
@@ -1229,9 +1126,7 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
             decoration: BoxDecoration(
               color: _card,
               borderRadius: BorderRadius.circular(19),
-              border: Border.all(
-                color: _border,
-              ),
+              border: Border.all(color: _border),
             ),
             child: child,
           ),
@@ -1240,9 +1135,7 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
     );
   }
 
-  // ============================================================
   // INPUT
-  // ============================================================
 
   InputDecoration _inputDecoration(
     String hint,
@@ -1267,22 +1160,16 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
       ),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
-        borderSide: BorderSide(
-          color: _border,
-        ),
+        borderSide: BorderSide(color: _border),
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
-        borderSide: BorderSide(
-          color: _accent,
-        ),
+        borderSide: BorderSide(color: _accent),
       ),
     );
   }
 
-  // ============================================================
   // DIVIDER
-  // ============================================================
 
   Widget _divider() {
     return Divider(
@@ -1293,28 +1180,18 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
     );
   }
 
-  // ============================================================
   // HEADER
-  // ============================================================
 
   Widget _header(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        22,
-        20,
-        22,
-        10,
-      ),
+      padding: const EdgeInsets.fromLTRB(22, 20, 22, 10),
       child: Row(
         children: [
           _backButton(context),
-
           const SizedBox(width: 14),
-
           Expanded(
             child: Column(
-              crossAxisAlignment:
-                  CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   'Device Pairing',
@@ -1335,15 +1212,12 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
               ],
             ),
           ),
-
           Container(
             padding: const EdgeInsets.all(11),
             decoration: BoxDecoration(
               color: _field,
               borderRadius: BorderRadius.circular(14),
-              border: Border.all(
-                color: _border,
-              ),
+              border: Border.all(color: _border),
             ),
             child: Icon(
               Icons.link,
@@ -1356,9 +1230,7 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
     );
   }
 
-  // ============================================================
   // BACK BUTTON
-  // ============================================================
 
   Widget _backButton(BuildContext context) {
     return InkWell(
@@ -1370,9 +1242,7 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
         decoration: BoxDecoration(
           color: _field,
           borderRadius: BorderRadius.circular(13),
-          border: Border.all(
-            color: _border,
-          ),
+          border: Border.all(color: _border),
         ),
         child: Icon(
           Icons.arrow_back_ios_new,
@@ -1383,14 +1253,9 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
     );
   }
 
-  // ============================================================
   // GLOW
-  // ============================================================
 
-  Widget _glow(
-    Color color,
-    double size,
-  ) {
+  Widget _glow(Color color, double size) {
     return Container(
       width: size,
       height: size,

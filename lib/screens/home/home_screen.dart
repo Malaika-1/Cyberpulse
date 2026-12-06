@@ -1654,145 +1654,105 @@ class _HomeScreenState extends State<HomeScreen> {
   // SECURITY OVERVIEW
   // ============================================================
 
+
+bool _isAlertAcknowledged(Map<String, dynamic> alert) {
+    final value = alert['acknowledged'];
+    if (value is bool) return value;
+    return value?.toString().toLowerCase() == 'true';
+  }
+
+  // ============================================================
+  // SECURITY OVERVIEW
+  // ============================================================
+
   Widget _buildSecurityOverview() {
-    final alertCount =
-        _securityAlerts.length;
+    final totalAlerts = _securityAlerts.length;
+    final unacknowledgedCount = _securityAlerts
+        .where((alert) => !_isAlertAcknowledged(alert))
+        .length;
 
-    final hasAlerts =
-        alertCount > 0;
-
-    final alertColor =
-        hasAlerts
-            ? _danger
-            : _success;
+    final hasAlerts = unacknowledgedCount > 0;
+    final alertColor = hasAlerts ? _danger : _success;
 
     return Material(
       color: Colors.transparent,
       child: InkWell(
-        onTap:
-            _openSecurityAlerts,
-        borderRadius:
-            BorderRadius.circular(19),
+        onTap: _openSecurityAlerts,
+        borderRadius: BorderRadius.circular(19),
         child: Ink(
-          padding:
-              const EdgeInsets.all(16),
-          decoration:
-              BoxDecoration(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
             color: _card,
-            borderRadius:
-                BorderRadius.circular(
-              19,
-            ),
-            border: Border.all(
-              color: _border,
-            ),
+            borderRadius: BorderRadius.circular(19),
+            border: Border.all(color: _border),
           ),
           child: Row(
             children: [
               Container(
                 height: 44,
                 width: 44,
-                decoration:
-                    BoxDecoration(
-                  color:
-                      alertColor.withValues(
-                    alpha: 0.1,
-                  ),
-                  borderRadius:
-                      BorderRadius.circular(
-                    14,
-                  ),
+                decoration: BoxDecoration(
+                  color: alertColor.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(14),
                 ),
                 child: Icon(
                   hasAlerts
-                      ? Icons
-                          .warning_amber_rounded
-                      : Icons
-                          .shield_outlined,
+                      ? Icons.warning_amber_rounded
+                      : Icons.shield_outlined,
                   color: alertColor,
                   size: 23,
                 ),
               ),
-
               const SizedBox(width: 12),
-
               Expanded(
                 child: Column(
-                  crossAxisAlignment:
-                      CrossAxisAlignment.start,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(
                       children: [
                         Expanded(
                           child: Text(
                             'Security Overview',
-                            style:
-                                TextStyle(
-                              color:
-                                  _text,
-                              fontSize:
-                                  14,
-                              fontWeight:
-                                  FontWeight
-                                      .w800,
+                            style: TextStyle(
+                              color: _text,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w800,
                             ),
                           ),
                         ),
-
                         if (hasAlerts)
                           Container(
-                            padding:
-                                const EdgeInsets
-                                    .symmetric(
+                            padding: const EdgeInsets.symmetric(
                               horizontal: 8,
                               vertical: 4,
                             ),
-                            decoration:
-                                BoxDecoration(
-                              color:
-                                  _danger
-                                      .withValues(
-                                alpha: 0.10,
-                              ),
-                              borderRadius:
-                                  BorderRadius
-                                      .circular(
-                                20,
-                              ),
+                            decoration: BoxDecoration(
+                              color: _danger.withValues(alpha: 0.10),
+                              borderRadius: BorderRadius.circular(20),
                             ),
                             child: Text(
-                              '$alertCount',
-                              style:
-                                  TextStyle(
-                                color:
-                                    _danger,
-                                fontSize:
-                                    10,
-                                fontWeight:
-                                    FontWeight
-                                        .w800,
+                              '$unacknowledgedCount',
+                              style: TextStyle(
+                                color: _danger,
+                                fontSize: 10,
+                                fontWeight: FontWeight.w800,
                               ),
                             ),
                           ),
                       ],
                     ),
-
-                    const SizedBox(
-                      height: 5,
-                    ),
-
+                    const SizedBox(height: 5),
                     Text(
                       _alertsLoading
                           ? 'Checking security events...'
-                          : !hasAlerts
-                              ? 'No security alerts detected'
-                              : '$alertCount security alert${alertCount == 1 ? '' : 's'} require attention',
+                          : hasAlerts
+                              ? '$unacknowledgedCount security alert${unacknowledgedCount == 1 ? '' : 's'} require attention'
+                              : totalAlerts > 0
+                                  ? 'All $totalAlerts security alert${totalAlerts == 1 ? '' : 's'} reviewed'
+                                  : 'No security alerts detected',
                       style: TextStyle(
                         color: hasAlerts
-                            ? _danger
-                                .withValues(
-                                alpha: 0.85,
-                              )
+                            ? _danger.withValues(alpha: 0.85)
                             : _muted,
                         fontSize: 11,
                       ),
@@ -1800,15 +1760,10 @@ class _HomeScreenState extends State<HomeScreen> {
                   ],
                 ),
               ),
-
               const SizedBox(width: 4),
-
               Icon(
-                Icons
-                    .chevron_right_rounded,
-                color: hasAlerts
-                    ? _danger
-                    : _muted,
+                Icons.chevron_right_rounded,
+                color: hasAlerts ? _danger : _muted,
               ),
             ],
           ),
@@ -1816,7 +1771,6 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     );
   }
-
   // ============================================================
   // SECTION TITLE
   // ============================================================

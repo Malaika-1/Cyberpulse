@@ -8,6 +8,7 @@ import 'ethical_use_screen.dart';
 import 'privacy_screen.dart';
 import 'app_preferences_screen.dart';
 import 'about_screen.dart';
+import 'notifications_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
   final bool isStudentResearcher;
@@ -382,35 +383,52 @@ class SettingsScreen extends StatelessWidget {
                 ),
 
                 // ============================================================
-                // PREFERENCES
-                // ============================================================
+// PREFERENCES
+// ============================================================
 
-                SliverToBoxAdapter(
-                  child: _section(
-                    context,
-                    title: 'PREFERENCES',
-                    card: card,
-                    muted: muted,
-                    border: border,
-                    children: [
-                      _settingTile(
-                        context,
-                        icon: Icons.tune,
-                        title: 'App Preferences',
-                        subtitle:
-                            'Customize your app experience',
-                        field: field,
-                        accent: accent,
-                        text: text,
-                        muted: muted,
-                        onTap: () => _open(
-                          context,
-                          const AppPreferencesScreen(),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+SliverToBoxAdapter(
+  child: _section(
+    context,
+    title: 'PREFERENCES',
+    card: card,
+    muted: muted,
+    border: border,
+    children: [
+      _settingTile(
+        context,
+        icon: Icons.tune,
+        title: 'App Preferences',
+        subtitle: 'Customize your app experience',
+        field: field,
+        accent: accent,
+        text: text,
+        muted: muted,
+        onTap: () => _open(
+          context,
+          const AppPreferencesScreen(),
+        ),
+      ),
+
+      _divider(dividerColor),
+
+      _settingTile(
+        context,
+        icon: Icons.notifications_none_outlined,
+        title: 'Notifications',
+        subtitle: 'Manage device and security alerts',
+        field: field,
+        accent: accent,
+        text: text,
+        muted: muted,
+        onTap: () => _open(
+          context,
+          const NotificationsScreen(),
+        ),
+      ),
+    ],
+  ),
+),
+                
 
                 // ============================================================
                 // ABOUT
