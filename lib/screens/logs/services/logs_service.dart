@@ -1,14 +1,27 @@
 import 'package:firebase_database/firebase_database.dart';
 
 import '../models/log_entry.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+
+
 
 class LogsService {
   final FirebaseDatabase _database = FirebaseDatabase.instance;
+  final FirebaseAuth _auth = FirebaseAuth.instance;
+
+String get _uid {
+  final user = _auth.currentUser;
+  if (user == null) {
+    throw Exception('User must be signed in.');
+  }
+  return user.uid;
+}
+
+DatabaseReference get _logsRef =>
+    _database.ref('users/$_uid/logs/$_deviceId');
 
   String get _deviceId => 'esp32_CP_DEVICE';
 
-  DatabaseReference get _logsRef =>
-      _database.ref('logs/$_deviceId');
 
   Stream<List<LogEntry>> logsStream() {
     return _logsRef.onValue.map((event) {

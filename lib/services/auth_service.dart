@@ -1,13 +1,21 @@
-
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:google_sign_in/google_sign_in.dart';
+import 'device_user_service.dart';
 
 class AuthService {
   final FirebaseAuth _auth = FirebaseAuth.instance;
   final FirebaseDatabase _database = FirebaseDatabase.instance;
 
   User? get currentUser => _auth.currentUser;
+
+  Future<void> _initializeUserWorkspace(String uid) async {
+    final workspaceRef = _database.ref('users/$uid');
+
+    await workspaceRef.update({
+      'workspaceInitialized': true,
+    });
+  }
 
   // ============================================================
   // SIGN UP
@@ -114,6 +122,9 @@ class AuthService {
       };
 
       await userRef.set(userProfile);
+
+      // Initialize user's workspace
+      await _initializeUserWorkspace(uid);
 
       // ----------------------------------------------------------
       // VERIFY PROFILE WAS SAVED
@@ -342,6 +353,12 @@ class AuthService {
         );
       }
 
+      try {
+        await DeviceUserService.setActiveUser();
+      } catch (e) {
+        print('WARNING: Could not set active device user on login: $e');
+      }
+
       // ----------------------------------------------------------
       // SUCCESS
       // ----------------------------------------------------------
@@ -518,6 +535,12 @@ class AuthService {
         );
       }
 
+      try {
+        await DeviceUserService.setActiveUser();
+      } catch (e) {
+        print('WARNING: Could not set active device user on login: $e');
+      }
+
       print('==========================================');
       print('CYBERPULSE GOOGLE LOGIN SUCCESS');
       print('UID  : ${user.uid}');
@@ -554,6 +577,12 @@ class AuthService {
   // ============================================================
 
   Future<void> logout() async {
+    try {
+      await _database.ref('devices/esp32_CP_DEVICE/activeUid').set('');
+    } catch (e) {
+      print('Clear activeUid error: $e');
+    }
+
     try {
       await _auth.signOut();
     } catch (e) {
@@ -708,12 +737,8 @@ class AuthService {
       case 'requires-recent-login':
         return 'Please sign in again before changing your password.';
 
-      case 'weak-password':
-        return 'Please choose a stronger password.';
-
       default:
         return 'Authentication failed. Please try again.';
     }
   }
 }
-

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 
 import 'security_event_details_screen.dart';
 
@@ -23,6 +24,7 @@ class _SecurityEventsScreenState extends State<SecurityEventsScreen> {
   final FirebaseDatabase _database = FirebaseDatabase.instance;
 
   StreamSubscription<DatabaseEvent>? _anomaliesSubscription;
+  final FirebaseAuth _auth = FirebaseAuth.instance;
 
   final List<Map<String, dynamic>> _events = [];
   final Set<String> _selectedIds = {};
@@ -54,6 +56,11 @@ class _SecurityEventsScreenState extends State<SecurityEventsScreen> {
   Color get _warning =>
       _isDark ? const Color(0xFFFFB020) : const Color(0xFFB77900);
 
+DatabaseReference? _anomaliesRef() {
+  final uid = _auth.currentUser?.uid;
+  if (uid == null) return null;
+  return _database.ref('users/$uid/anomalies');
+}
   @override
   void initState() {
     super.initState();
@@ -73,8 +80,18 @@ class _SecurityEventsScreenState extends State<SecurityEventsScreen> {
   void _listenToAnomalies() {
     _anomaliesSubscription?.cancel();
 
-    _anomaliesSubscription =
-        _database.ref('anomalies').onValue.listen(
+    final ref = _anomaliesRef();
+if (ref == null) {
+  if (mounted) {
+    setState(() {
+      _events.clear();
+      _loading = false;
+    });
+  }
+  return;
+}
+
+_anomaliesSubscription = ref.onValue.listen(
       (DatabaseEvent event) {
         final List<Map<String, dynamic>> loadedEvents = [];
 
@@ -457,11 +474,12 @@ class _SecurityEventsScreenState extends State<SecurityEventsScreen> {
     }
 
     try {
-      await _database.ref('anomalies/$eventId').update({
-        'acknowledged': true,
-        'requiresInvestigation': false,
-      });
-
+     final ref = _anomaliesRef();
+if (ref == null) return;
+await ref.child(eventId).update({
+  'acknowledged': true,
+  'requiresInvestigation': false,
+});
       if (!mounted) return;
 
       _showSnackBar('Alert acknowledged.');
@@ -497,18 +515,18 @@ class _SecurityEventsScreenState extends State<SecurityEventsScreen> {
         }
       }
 
-      if (updates.isNotEmpty) {
-        await _database.ref('anomalies').update(updates);
-      }
-
-      if (!mounted) return;
-
-      setState(() {
-        _acknowledgingAll = false;
-      });
-
-      _showSnackBar('All alerts marked as seen.');
-    } catch (_) {
+    if (updates.isNotEmpty) {
+        final ref = _anomaliesRef();
+        if (ref == null) {
+          if (mounted) {
+            setState(() {
+              _acknowledgingAll = false;
+            });
+          }
+          return;
+        }
+        await ref.update(updates);
+      }} catch (_) {
       if (!mounted) return;
 
       setState(() {
@@ -548,7 +566,9 @@ class _SecurityEventsScreenState extends State<SecurityEventsScreen> {
     }
 
     try {
-      await _database.ref('anomalies/$eventId').remove();
+      final ref = _anomaliesRef();
+if (ref == null) return;
+await ref.child(eventId).remove();
 
       if (!mounted) return;
 
@@ -591,7 +611,9 @@ class _SecurityEventsScreenState extends State<SecurityEventsScreen> {
         updates[id] = null;
       }
 
-      await _database.ref('anomalies').update(updates);
+     final ref = _anomaliesRef();
+if (ref == null) return;
+await ref.update(updates);
 
       if (!mounted) return;
 
@@ -638,7 +660,9 @@ class _SecurityEventsScreenState extends State<SecurityEventsScreen> {
         _deletingBulk = true;
       });
 
-      await _database.ref('anomalies').remove();
+      final ref = _anomaliesRef();
+if (ref == null) return;
+await ref.remove();
 
       if (!mounted) return;
 

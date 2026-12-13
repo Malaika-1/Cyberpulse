@@ -11,6 +11,7 @@ import 'rf_remote_detail_screen.dart';
 
 import '../../logs/services/logs_service.dart';
 import '../../logs/models/log_entry.dart';
+import '../../../services/device_pairing_guard.dart'; 
 
 class RfProtocolMatchScreen extends StatefulWidget {
   final bool isStudentResearcher;
@@ -113,7 +114,13 @@ Future<void> _logProtocolMatch({
   // ============================================================
 
   Future<void> _startCapture() async {
-    if (_capturing || _searching) return;
+    final pairedDeviceId = await DevicePairingGuard.ensurePaired(
+    context,
+    actionLabel: 'capture RF signals',
+  );
+  if (pairedDeviceId == null) return;
+
+  if (_capturing || _searching) return;
 
     setState(() {
       _error = null;

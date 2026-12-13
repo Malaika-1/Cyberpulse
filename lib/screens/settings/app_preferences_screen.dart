@@ -1,7 +1,7 @@
+
 import 'package:flutter/material.dart';
 
 import '../../services/app_preferences_service.dart';
-import '../../services/haptic_service.dart';
 
 class AppPreferencesScreen extends StatefulWidget {
   const AppPreferencesScreen({super.key});
@@ -14,7 +14,6 @@ class AppPreferencesScreen extends StatefulWidget {
 class _AppPreferencesScreenState
     extends State<AppPreferencesScreen> {
   final preferences = AppPreferencesService.instance;
-  final haptic = HapticService.instance;
 
   @override
   void initState() {
@@ -36,20 +35,6 @@ class _AppPreferencesScreenState
 
   Future<void> _changeDarkMode(bool value) async {
     await preferences.setDarkMode(value);
-    await haptic.selectionClick();
-  }
-
-  Future<void> _changeHapticFeedback(bool value) async {
-    await preferences.setHapticFeedback(value);
-
-    if (value) {
-      await haptic.mediumImpact();
-    }
-  }
-
-  Future<void> _changeCompactMode(bool value) async {
-    await preferences.setCompactMode(value);
-    await haptic.selectionClick();
   }
 
   Future<void> _resetPreferences() async {
@@ -83,7 +68,6 @@ class _AppPreferencesScreenState
 
     if (confirmed == true) {
       await preferences.resetToDefaults();
-      await haptic.selectionClick();
     }
   }
 
@@ -170,7 +154,7 @@ class _AppPreferencesScreenState
                         ),
                         const SizedBox(height: 5),
                         Text(
-                          'Control appearance and interaction settings.',
+                          'Control appearance settings.',
                           style: TextStyle(
                             color: Colors.white
                                 .withValues(alpha: 0.82),
@@ -213,51 +197,6 @@ class _AppPreferencesScreenState
               ),
             ),
 
-            const SizedBox(height: 12),
-
-            _settingCard(
-              context,
-              card: card,
-              icon: Icons.view_compact_outlined,
-              iconColor: accent,
-              title: 'Compact Mode',
-              subtitle: preferences.compactMode
-                  ? 'Use smaller spacing and compact layouts'
-                  : 'Use standard spacing and layouts',
-              trailing: Switch.adaptive(
-                value: preferences.compactMode,
-                activeColor: accent,
-                onChanged: _changeCompactMode,
-              ),
-            ),
-
-            const SizedBox(height: 22),
-
-            // INTERACTION
-            _sectionTitle(
-              context,
-              'Interaction',
-              Icons.touch_app_outlined,
-            ),
-
-            const SizedBox(height: 10),
-
-            _settingCard(
-              context,
-              card: card,
-              icon: Icons.vibration_rounded,
-              iconColor: accent,
-              title: 'Haptic Feedback',
-              subtitle: preferences.hapticFeedback
-                  ? 'Touch feedback is enabled'
-                  : 'Touch feedback is disabled',
-              trailing: Switch.adaptive(
-                value: preferences.hapticFeedback,
-                activeColor: accent,
-                onChanged: _changeHapticFeedback,
-              ),
-            ),
-
             const SizedBox(height: 22),
 
             // CURRENT SETTINGS
@@ -280,39 +219,13 @@ class _AppPreferencesScreenState
                   ),
                 ),
               ),
-              child: Column(
-                children: [
-                  _infoRow(
-                    context,
-                    icon: isDark
-                        ? Icons.dark_mode_outlined
-                        : Icons.light_mode_outlined,
-                    title: 'Theme',
-                    value: isDark ? 'Dark' : 'Light',
-                  ),
-                  const SizedBox(height: 14),
-                  _divider(context),
-                  const SizedBox(height: 14),
-                  _infoRow(
-                    context,
-                    icon: Icons.vibration_outlined,
-                    title: 'Haptic Feedback',
-                    value: preferences.hapticFeedback
-                        ? 'Enabled'
-                        : 'Disabled',
-                  ),
-                  const SizedBox(height: 14),
-                  _divider(context),
-                  const SizedBox(height: 14),
-                  _infoRow(
-                    context,
-                    icon: Icons.view_compact_outlined,
-                    title: 'Compact Mode',
-                    value: preferences.compactMode
-                        ? 'Enabled'
-                        : 'Disabled',
-                  ),
-                ],
+              child: _infoRow(
+                context,
+                icon: isDark
+                    ? Icons.dark_mode_outlined
+                    : Icons.light_mode_outlined,
+                title: 'Theme',
+                value: isDark ? 'Dark' : 'Light',
               ),
             ),
 
@@ -340,7 +253,7 @@ class _AppPreferencesScreenState
             const SizedBox(height: 12),
 
             Text(
-              'Default settings: Dark Mode ON • Haptic Feedback ON • Compact Mode OFF',
+              'Default setting: Dark Mode ON',
               textAlign: TextAlign.center,
               style: TextStyle(
                 color: muted,
@@ -486,15 +399,6 @@ class _AppPreferencesScreenState
           ),
         ),
       ],
-    );
-  }
-
-  Widget _divider(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-
-    return Divider(
-      height: 1,
-      color: colors.onSurface.withValues(alpha: 0.08),
     );
   }
 }

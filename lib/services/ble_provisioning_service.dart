@@ -187,11 +187,11 @@ class BleProvisioningService {
 
       _device = device;
 
-      await device.connect(
-        timeout: const Duration(seconds: 15),
-        autoConnect: false,
-      );
-
+    await device.connect(
+  license: License.nonprofit, // or License.free depending on your exact 2.3.x build
+  timeout: const Duration(seconds: 15),
+  autoConnect: false,
+);
       _connectionSubscription?.cancel();
 
       _connectionSubscription =

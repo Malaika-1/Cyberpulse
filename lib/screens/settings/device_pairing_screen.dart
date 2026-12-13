@@ -393,13 +393,11 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
   }
 
   // UNPAIR DEVICE
-
-  Future<void> _unpairDevice() async {
+Future<void> _unpairDevice() async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) {
-        final colors =
-            Theme.of(dialogContext).colorScheme;
+        final colors = Theme.of(dialogContext).colorScheme;
 
         return AlertDialog(
           backgroundColor: colors.surface,
@@ -422,8 +420,7 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
           ),
           actions: [
             TextButton(
-              onPressed: () =>
-                  Navigator.pop(dialogContext, false),
+              onPressed: () => Navigator.pop(dialogContext, false),
               child: Text(
                 'Cancel',
                 style: TextStyle(
@@ -432,8 +429,7 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
               ),
             ),
             TextButton(
-              onPressed: () =>
-                  Navigator.pop(dialogContext, true),
+              onPressed: () => Navigator.pop(dialogContext, true),
               child: Text(
                 'Unpair',
                 style: TextStyle(
@@ -460,31 +456,38 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
       final ownerRef =
           _database.ref('cyberpulse/devices/$deviceId/ownerUid');
 
-      // Only remove the ownership record if it belongs to this user.
-      final transaction = await ownerRef.runTransaction(
-        (currentData) {
-          if (currentData?.toString() == user.uid) {
-            return Transaction.success(null);
-          }
+      final ownerSnapshot = await ownerRef.get();
+      final currentOwner = ownerSnapshot.value?.toString();
 
-          return Transaction.abort();
-        },
-      );
-
-      if (!transaction.committed) {
+      if (currentOwner != null &&
+          currentOwner.isNotEmpty &&
+          currentOwner != user.uid) {
         throw Exception(
-          'Device ownership could not be verified. Contact support.',
+          'This device is paired with another account.',
         );
       }
 
-      await _database
-          .ref('users/${user.uid}/device')
-          .remove();
+      if (currentOwner == user.uid) {
+        final transaction = await ownerRef.runTransaction(
+          (currentData) {
+            if (currentData == null ||
+                currentData.toString() == user.uid) {
+              return Transaction.success(null);
+            }
 
-      // Remove any legacy association.
-      await _database
-          .ref('users/${user.uid}/deviceId')
-          .remove();
+            return Transaction.abort();
+          },
+        );
+
+        if (!transaction.committed) {
+          throw Exception(
+            'Could not release device ownership. Please try again.',
+          );
+        }
+      }
+
+      await _database.ref('users/${user.uid}/device').remove();
+      await _database.ref('users/${user.uid}/deviceId').remove();
 
       await _deviceSubscription?.cancel();
       _deviceSubscription = null;
@@ -986,14 +989,7 @@ class _DevicePairingScreenState extends State<DevicePairingScreen> {
           'Device ID',
           _deviceId ?? 'Unknown',
         ),
-        _divider(),
-        _infoTile(
-          Icons.battery_std_outlined,
-          'Battery',
-          data['battery'] != null
-              ? '${data['battery']}%'
-              : 'Not available',
-        ),
+       
         _divider(),
         _infoTile(
           Icons.wifi_outlined,

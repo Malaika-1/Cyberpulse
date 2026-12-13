@@ -153,17 +153,7 @@ class AboutScreen extends StatelessWidget {
                 'Sub-GHz RF',
               ),
 
-              _technology(
-                context,
-                Icons.wifi_outlined,
-                'Wi-Fi',
-              ),
-
-              _technology(
-                context,
-                Icons.bluetooth_outlined,
-                'Bluetooth',
-              ),
+          
             ],
           ),
 

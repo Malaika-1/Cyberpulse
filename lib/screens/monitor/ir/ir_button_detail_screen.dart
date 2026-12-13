@@ -209,6 +209,12 @@ class _IrButtonDetailScreenState
             'Raw Length',
             button.rawLength.toString(),
           ),
+          if (button.raw.isNotEmpty)
+            _detailCard(
+              'Raw Timings',
+              button.raw,
+              monospace: true,
+            ),
 
         _detailCard(
           'Capture ID',
@@ -493,17 +499,18 @@ class _IrButtonDetailScreenState
   // ===========================================================================
   // TIMESTAMP
   // ===========================================================================
-
-  String _formatTimestamp(int timestamp) {
-    final date =
-        DateTime.fromMillisecondsSinceEpoch(
-      timestamp,
-    ).toLocal();
-
-    return '${date.day.toString().padLeft(2, '0')}/'
-        '${date.month.toString().padLeft(2, '0')}/'
-        '${date.year} '
-        '${date.hour.toString().padLeft(2, '0')}:'
-        '${date.minute.toString().padLeft(2, '0')}';
+String _formatTimestamp(int timestamp) {
+  if (timestamp <= 0) return 'Unknown';
+  if (timestamp < 100000) {
+    return 'Uptime ${timestamp}s (no NTP clock)';
   }
+  final ms = timestamp < 1000000000000 ? timestamp * 1000 : timestamp;
+  final date = DateTime.fromMillisecondsSinceEpoch(ms).toLocal();
+
+  return '${date.day.toString().padLeft(2, '0')}/'
+      '${date.month.toString().padLeft(2, '0')}/'
+      '${date.year} '
+      '${date.hour.toString().padLeft(2, '0')}:'
+      '${date.minute.toString().padLeft(2, '0')}';
+}
 }

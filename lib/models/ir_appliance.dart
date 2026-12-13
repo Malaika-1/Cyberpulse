@@ -59,7 +59,8 @@ class IrButton {
   final int stateLength;
   final List<dynamic> stateData;
   final int rawLength;
-  final List<dynamic> rawData;
+  final String raw;
+  final List<int> rawData;
   final int capturedAt;
   final String deviceId;
 
@@ -76,6 +77,7 @@ class IrButton {
     required this.stateLength,
     required this.stateData,
     required this.rawLength,
+    required this.raw,
     required this.rawData,
     required this.capturedAt,
     required this.deviceId,
@@ -85,6 +87,31 @@ class IrButton {
     String id,
     Map<dynamic, dynamic> data,
   ) {
+    final rawSource = data['rawData'] ?? data['raw'];
+    final parsedRawList = <int>[];
+    String rawString = '';
+
+    if (rawSource is List) {
+      for (final item in rawSource) {
+        final v = int.tryParse(item?.toString().trim() ?? '');
+        if (v != null) parsedRawList.add(v);
+      }
+      rawString = parsedRawList.join(',');
+    } else if (rawSource != null) {
+      rawString = rawSource.toString().trim();
+      if (rawString.isNotEmpty) {
+        for (final part in rawString.split(',')) {
+          final v = int.tryParse(part.trim());
+          if (v != null) parsedRawList.add(v);
+        }
+      }
+    }
+
+    final parsedRawLength = int.tryParse(
+          data['rawLength']?.toString() ?? '',
+        ) ??
+        parsedRawList.length;
+
     return IrButton(
       id: id,
       name: data['buttonName']?.toString() ??
@@ -94,33 +121,17 @@ class IrButton {
       captureType: data['captureType']?.toString() ?? '',
       protocol: data['protocol']?.toString() ?? '',
       protocolId: data['protocolId']?.toString() ?? '',
-      bits: int.tryParse(
-            data['bits']?.toString() ?? '',
-          ) ??
-          0,
+      bits: int.tryParse(data['bits']?.toString() ?? '') ?? 0,
       value: data['value']?.toString() ?? '',
-      frequency: int.tryParse(
-            data['frequency']?.toString() ?? '',
-          ) ??
-          0,
-      stateLength: int.tryParse(
-            data['stateLength']?.toString() ?? '',
-          ) ??
-          0,
+      frequency: int.tryParse(data['frequency']?.toString() ?? '') ?? 0,
+      stateLength: int.tryParse(data['stateLength']?.toString() ?? '') ?? 0,
       stateData: data['stateData'] is List
           ? List<dynamic>.from(data['stateData'])
           : [],
-      rawLength: int.tryParse(
-            data['rawLength']?.toString() ?? '',
-          ) ??
-          0,
-      rawData: data['rawData'] is List
-          ? List<dynamic>.from(data['rawData'])
-          : [],
-      capturedAt: int.tryParse(
-            data['capturedAt']?.toString() ?? '',
-          ) ??
-          0,
+      rawLength: parsedRawLength,
+      raw: rawString,
+      rawData: parsedRawList,
+      capturedAt: int.tryParse(data['capturedAt']?.toString() ?? '') ?? 0,
       deviceId: data['deviceId']?.toString() ?? '',
     );
   }

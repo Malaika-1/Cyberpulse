@@ -1,6 +1,6 @@
-
 import 'dart:async';
 
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
 
 import '../models/log_entry.dart';
@@ -9,6 +9,7 @@ import 'logs_service.dart';
 class IrLogsListener {
   final FirebaseDatabase _database = FirebaseDatabase.instance;
   final LogsService _logsService = LogsService();
+  final FirebaseAuth _auth = FirebaseAuth.instance;
 
   static const String _deviceId = 'esp32_CP_DEVICE';
 
@@ -16,21 +17,32 @@ class IrLogsListener {
   // FIREBASE REFERENCES
   // ============================================================
 
-  DatabaseReference get _irRef =>
-      _database.ref('ir/$_deviceId');
+DatabaseReference? get _resultRef {
+  final uid = _uid;
+  if (uid == null) return null;
 
-  DatabaseReference get _resultRef =>
-      _irRef.child('result');
+  return _database.ref(
+    'users/$uid/ir/$_deviceId/result',
+  );
+}
 
-  DatabaseReference get _identifyResultRef =>
-      _irRef.child('identifyResult');
+DatabaseReference? get _identifyResultRef {
+  final uid = _uid;
+  if (uid == null) return null;
 
-  // Persistent duplicate protection.
-  DatabaseReference get _processedResultsRef =>
-      _database.ref('processedIRResults/$_deviceId');
+  return _database.ref(
+    'users/$uid/ir/$_deviceId/identifyResult',
+  );
+}
 
-  DatabaseReference get _processedIdentifyRef =>
-      _database.ref('processedIRIdentifications/$_deviceId');
+  String? get _uid => _auth.currentUser?.uid;
+
+  // Persistent duplicate protection scoped per user workspace.
+  DatabaseReference _processedResultsRef(String uid) =>
+      _database.ref('users/$uid/processedIRResults/$_deviceId');
+
+  DatabaseReference _processedIdentifyRef(String uid) =>
+      _database.ref('users/$uid/processedIRIdentifications/$_deviceId');
 
   // ============================================================
   // SUBSCRIPTIONS
@@ -50,35 +62,43 @@ class IrLogsListener {
   // START LISTENER
   // ============================================================
 
-  void start() {
-    if (_started) return;
+void start() {
+  if (_started) return;
 
-    _started = true;
+  final resultRef = _resultRef;
+  final identifyRef = _identifyResultRef;
 
-    _resultSubscription = _resultRef.onValue.listen(
-      (event) {
-        _handleResult(event.snapshot.value);
-      },
-      onError: (error) {
-        // Listener remains active if Firebase temporarily fails.
-      },
-    );
+  if (resultRef == null || identifyRef == null) return;
 
-    _identifySubscription = _identifyResultRef.onValue.listen(
-      (event) {
-        _handleIdentifyResult(event.snapshot.value);
-      },
-      onError: (error) {
-        // Listener remains active if Firebase temporarily fails.
-      },
-    );
-  }
+  _started = true;
+
+  _resultSubscription = resultRef.onValue.listen(
+    (event) {
+      _handleResult(event.snapshot.value);
+    },
+    onError: (error) {
+      // Listener remains active if Firebase temporarily fails.
+    },
+  );
+
+  _identifySubscription = identifyRef.onValue.listen(
+    (event) {
+      _handleIdentifyResult(event.snapshot.value);
+    },
+    onError: (error) {
+      // Listener remains active if Firebase temporarily fails.
+    },
+  );
+}
 
   // ============================================================
   // CAPTURE / REPLAY RESULTS
   // ============================================================
 
   Future<void> _handleResult(dynamic value) async {
+    final uid = _uid;
+    if (uid == null) return;
+
     final data = _toMap(value);
 
     if (data == null) return;
@@ -105,7 +125,7 @@ class IrLogsListener {
     _processingResults.add(safeRequestId);
 
     try {
-      final marker = _processedResultsRef.child(
+      final marker = _processedResultsRef(uid).child(
         safeRequestId,
       );
 
@@ -140,6 +160,9 @@ class IrLogsListener {
   // ============================================================
 
   Future<void> _handleIdentifyResult(dynamic value) async {
+    final uid = _uid;
+    if (uid == null) return;
+
     final data = _toMap(value);
 
     if (data == null) return;
@@ -160,7 +183,7 @@ class IrLogsListener {
     _processingIdentifications.add(safeRequestId);
 
     try {
-      final marker = _processedIdentifyRef.child(
+      final marker = _processedIdentifyRef(uid).child(
         safeRequestId,
       );
 

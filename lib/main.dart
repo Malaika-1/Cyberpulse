@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
 
 import 'firebase_options.dart';
 import 'screens/auth/splash_screen.dart';
@@ -12,27 +13,25 @@ import 'screens/auth/signup.dart';
 import 'screens/auth/email_verification_screen.dart';
 import 'screens/dashboard/dashboard.dart';
 import 'services/app_preferences_service.dart';
-import 'services/notification_service.dart'; 
+import 'services/notification_service.dart';
 
-import 'package:firebase_messaging/firebase_messaging.dart';
-
-  
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  
-  await Firebase.initializeApp( 
-    options: DefaultFirebaseOptions.currentPlatform,  
-  ); 
-  FirebaseMessaging.onBackgroundMessage( 
-  firebaseMessagingBackgroundHandler,  
-); 
-  
-  if (kIsWeb) { 
+
+  await Firebase.initializeApp(
+    options: DefaultFirebaseOptions.currentPlatform,
+  );
+
+  FirebaseMessaging.onBackgroundMessage(
+    firebaseMessagingBackgroundHandler,
+  );
+
+  if (kIsWeb) {
     await FirebaseAuth.instance.setPersistence(
       Persistence.LOCAL,
     );
-  }  
-  
+  }
+
   await AppPreferencesService.instance.init();
 
   // Initialize notification service.
@@ -77,6 +76,7 @@ class CyberPulseApp extends StatelessWidget {
           title: 'CyberPulse',
           debugShowCheckedModeBanner: false,
 
+          // Keep Dark Mode / Light Mode switching.
           themeMode: preferences.darkMode
               ? ThemeMode.dark
               : ThemeMode.light,

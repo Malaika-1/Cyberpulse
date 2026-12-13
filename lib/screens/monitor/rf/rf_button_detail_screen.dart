@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../../../models/rf_saved_remote.dart';
 import '../../../services/rf_learning_service.dart';
+import '../../../services/device_pairing_guard.dart';
 
 class RfButtonDetailScreen extends StatefulWidget {
   final String remoteId;
@@ -43,7 +44,13 @@ class _RfButtonDetailScreenState
   // ============================================================
 
   Future<void> _startLearning() async {
-    if (_processing) return;
+    final pairedDeviceId = await DevicePairingGuard.ensurePaired(
+    context,
+    actionLabel: 'learn RF signals',
+  );
+  if (pairedDeviceId == null) return;
+
+  if (_processing) return;
 
     final online = await _service.isDeviceOnline();
 
@@ -616,98 +623,49 @@ class _RfButtonDetailScreenState
             ),
 
             _detailCard(
-              'Capture Status',
-              button.learned ? 'Learned' : 'Not learned',
-            ),
-            if (button.captureId > 0)
-              _detailCard('Capture ID', button.captureId.toString()),
-            if (button.captureType.isNotEmpty)
-              _detailCard('Capture Type', button.captureType),
-            if (button.captureQuality.isNotEmpty)
-              _detailCard('Capture Quality', button.captureQuality),
-            if (button.protocol.isNotEmpty)
-              _detailCard('Protocol', button.protocol),
-            if (button.decodedValueAvailable && button.value.isNotEmpty)
-              _detailCard(
-                'Decoded Value',
-                button.value,
-                monospace: true,
-              ),
-            if (button.frequency > 0)
-              _detailCard(
-                'Frequency',
-                button.frequencyMhz > 0
-                    ? '${button.frequencyMhz.toStringAsFixed(2)} MHz (${button.frequency} Hz)'
-                    : '${button.frequency} Hz',
-              ),
-            if (button.preset.isNotEmpty)
-              _detailCard('Preset', button.preset),
-            if (button.modulation.isNotEmpty)
-              _detailCard('Modulation', button.modulation),
-            if (button.rxBandwidthKhz > 0)
-              _detailCard(
-                'RX Bandwidth',
-                '${button.rxBandwidthKhz} kHz',
-              ),
-            if (button.bit > 0)
-              _detailCard('Bits', button.bit.toString()),
-            if (button.repeat > 0)
-              _detailCard('Repeat', button.repeat.toString()),
-            if (button.te > 0)
-              _detailCard('TE', '${button.te} µs'),
-            if (button.frameCount > 0)
-              _detailCard(
-                'Frames (Consensus / Total)',
-                '${button.consensusFrames} / ${button.frameCount}',
-              ),
-            if (button.averageRssiDbm != 0.0 ||
-                button.strongestRssiDbm != 0.0)
-              _detailCard(
-                'RSSI (Avg / Peak)',
-                '${button.averageRssiDbm} dBm / ${button.strongestRssiDbm} dBm',
-              ),
-            if (button.captureDurationMs > 0)
-              _detailCard(
-                'Capture Duration',
-                '${button.captureDurationMs} ms',
-              ),
-            if (button.learned)
-              _detailCard(
-                'Dropped Callbacks',
-                button.droppedCallbacks.toString(),
-              ),
-            if (button.rawLength > 0)
-              _detailCard(
-                'RAW Length',
-                button.rawLength.toString(),
-              ),
-            if (button.rawDataLength > 0)
-              _detailCard(
-                'RAW Data Length',
-                button.rawDataLength.toString(),
-              ),
-            if (button.rawChunkCount > 0)
-              _detailCard(
-                'RAW Chunks',
-                button.rawChunkCount.toString(),
-              ),
-            if (button.rawChunkSize > 0)
-              _detailCard(
-                'RAW Chunk Size',
-                button.rawChunkSize.toString(),
-              ),
-            if (button.rawDataRef.isNotEmpty)
-              _detailCard(
-                'RAW Data Reference',
-                button.rawDataRef,
-                monospace: true,
-              ),
-            if (button.metadata.isNotEmpty)
-              _detailCard(
-                'Metadata',
-                button.metadata.toString(),
-                monospace: true,
-              ),
+  'Capture Status',
+  button.learned ? 'Learned' : 'Not learned',
+),
+if (button.protocol.isNotEmpty)
+  _detailCard('Protocol', button.protocol),
+if (button.decodedValueAvailable && button.value.isNotEmpty)
+  _detailCard(
+    'Decoded Value',
+    button.value,
+    monospace: true,
+  ),
+if (button.frequency > 0)
+  _detailCard(
+    'Frequency',
+    button.frequencyMhz > 0
+        ? '${button.frequencyMhz.toStringAsFixed(2)} MHz (${button.frequency} Hz)'
+        : '${button.frequency} Hz',
+  ),
+if (button.modulation.isNotEmpty)
+  _detailCard('Modulation', button.modulation),
+if (button.bit > 0)
+  _detailCard('Bits', button.bit.toString()),
+if (button.te > 0)
+  _detailCard('TE', '${button.te} µs'),
+if (button.repeat > 0)
+  _detailCard('Repeat', button.repeat.toString()),
+if (button.captureQuality.isNotEmpty)
+  _detailCard('Capture Quality', button.captureQuality),
+if (button.frameCount > 0)
+  _detailCard(
+    'Frames (Consensus / Total)',
+    '${button.consensusFrames} / ${button.frameCount}',
+  ),
+if (button.averageRssiDbm != 0.0 || button.strongestRssiDbm != 0.0)
+  _detailCard(
+    'RSSI (Avg / Peak)',
+    '${button.averageRssiDbm.toStringAsFixed(1)} dBm / ${button.strongestRssiDbm.toStringAsFixed(1)} dBm',
+  ),
+if (button.captureDurationMs > 0)
+  _detailCard(
+    'Capture Duration',
+    '${button.captureDurationMs} ms',
+  ),
 
             const SizedBox(height: 18),
 
@@ -746,7 +704,7 @@ class _RfButtonDetailScreenState
             if (!online) ...[
               const SizedBox(height: 8),
               Text(
-                'Learning is disabled until the ESP32 heartbeat is received.',
+                'Learning is disabled until the device is online.',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   color: colors.error,

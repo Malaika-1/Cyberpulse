@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
 import '../models/rf_saved_remote.dart';
+import 'device_user_service.dart';
 
 class RfLearningService {
   final FirebaseDatabase _firebase;
@@ -129,10 +130,13 @@ Stream<bool> watchDeviceOnline() {
     }
 
     final requestId = 'rf_learn_${DateTime.now().millisecondsSinceEpoch}';
-    final commandRef =
-        _firebase.ref('cyberpulse/rf/$deviceId/commands/capture');
-    final resultRef =
-        _firebase.ref('cyberpulse/rf/$deviceId/captureResults/$requestId');
+    final commandRef = _firebase.ref(
+      'users/$uid/rf/$deviceId/commands/capture',
+    );
+
+    final resultRef = _firebase.ref(
+      'users/$uid/rf/$deviceId/captureResults/$requestId',
+    );
 
     final completer = Completer<Map<String, dynamic>>();
     late StreamSubscription<DatabaseEvent> sub;
@@ -166,7 +170,8 @@ Stream<bool> watchDeviceOnline() {
         commandPayload['preset'] = preset;
       }
 
-      await commandRef.set(commandPayload);
+      await DeviceUserService.setActiveUser();
+await commandRef.set(commandPayload);
 
       final result = await completer.future.timeout(
         timeout,
@@ -250,9 +255,13 @@ Stream<bool> watchDeviceOnline() {
 
     final data = Map<String, dynamic>.from(buttonSnap.value as Map);
     final requestId = 'rf_tx_${DateTime.now().millisecondsSinceEpoch}';
-    final txRef = _firebase.ref('cyberpulse/rf/$deviceId/commands/transmit');
+    final txRef = _firebase.ref(
+  'users/$uid/rf/$deviceId/commands/transmit',
+);
 
-    await txRef.set({
+    await DeviceUserService.setActiveUser();
+
+await txRef.set({
       'request_id': requestId,
       'remote_id': remoteId,
       'button_id': buttonId,

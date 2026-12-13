@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
 
 import '../models/log_entry.dart';
@@ -12,31 +13,48 @@ class RfidLogsListener {
   final LogsService _logsService =
       LogsService();
 
+  final FirebaseAuth _auth =
+      FirebaseAuth.instance;
+
   StreamSubscription<DatabaseEvent>? _subscription;
 
   String get _deviceId =>
       'esp32_CP_DEVICE';
 
-  DatabaseReference get _scanResultRef =>
+  String? get _uid =>
+      _auth.currentUser?.uid;
+
+ DatabaseReference? get _scanResultRef {
+  final uid = _uid;
+  if (uid == null) return null;
+
+  return _database.ref(
+    'users/$uid/rfid/$_deviceId/scanResult',
+  );
+}
+
+  DatabaseReference _processedScansRef(String uid) =>
       _database.ref(
-        'scanResults/$_deviceId',
+        'users/$uid/processedScans/$_deviceId',
       );
 
-  DatabaseReference get _processedScansRef =>
-      _database.ref(
-        'processedScans/$_deviceId',
-      );
+void start() {
+  final resultRef = _scanResultRef;
+  if (resultRef == null) return;
 
-  void start() {
-    _subscription ??=
-        _scanResultRef.onValue.listen(
-      _handleScanResult,
-    );
-  }
-
+  _subscription ??=
+      resultRef.onValue.listen(
+    _handleScanResult,
+  );
+}
   Future<void> _handleScanResult(
     DatabaseEvent event,
   ) async {
+    final uid = _uid;
+    if (uid == null) {
+      return;
+    }
+
     final value =
         event.snapshot.value;
 
@@ -67,8 +85,11 @@ class RfidLogsListener {
       return;
     }
 
+    final processedScansRef =
+        _processedScansRef(uid);
+
     final processedSnapshot =
-        await _processedScansRef
+        await processedScansRef
             .child(scanId)
             .get();
 
@@ -81,7 +102,7 @@ class RfidLogsListener {
       data['scannedAt'],
     );
 
-    final uid =
+    final cardUid =
         data['uid']?.toString();
 
     final cardType =
@@ -135,16 +156,15 @@ class RfidLogsListener {
       status: logStatus,
       syncStatus:
           LogSyncStatus.synced,
-      uid: uid,
+      uid: cardUid,
       cardType: cardType,
-      referenceId:
-          'scanResults/$_deviceId',
+      referenceId: 'users/$uid/rfid/$_deviceId/scanResult',
     );
 
     try {
       await _logsService.addLog(log);
 
-      await _processedScansRef
+      await processedScansRef
           .child(scanId)
           .set(true);
     } catch (_) {}

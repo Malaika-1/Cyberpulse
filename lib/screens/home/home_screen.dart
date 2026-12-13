@@ -34,10 +34,14 @@ class _HomeScreenState extends State<HomeScreen> {
   final FirebaseDatabase _database = FirebaseDatabase.instance;
 
   // ============================================================
-  // CYBERPULSE DEVICE
+  // CYBERPULSE DEVICE & PAIRING STATE
   // ============================================================
 
-  final String _deviceId = 'esp32_CP_DEVICE';
+  static const String _defaultDeviceId = 'esp32_CP_DEVICE';
+
+  String? _pairedDeviceId;
+
+  StreamSubscription<DatabaseEvent>? _userPairingSubscription;
 
   StreamSubscription<DatabaseEvent>?
       _deviceStatusSubscription;
@@ -54,15 +58,20 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Map<String, dynamic> _deviceData = {};
 
-  List<Map<String, dynamic>> _activities = [];
+List<Map<String, dynamic>> _activities = [];
 
-  List<Map<String, dynamic>> _securityAlerts = [];
+List<Map<String, dynamic>> _securityAlerts = [];
 
   bool _deviceLoading = true;
 
   bool _activityLoading = true;
 
   bool _alertsLoading = true;
+
+  bool get _isDevicePaired =>
+      _pairedDeviceId != null && _pairedDeviceId!.isNotEmpty;
+
+  String get _activeDeviceId => _pairedDeviceId ?? _defaultDeviceId;
 
   // ============================================================
   // THEME
@@ -153,17 +162,131 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   // ============================================================
+  // USER PAIRING LISTENER
+  // ============================================================
+
+  void _syncPairingFromSnapshot(Object? raw) {
+    String? nextDeviceId;
+
+    if (raw is Map) {
+      final map = Map<dynamic, dynamic>.from(raw);
+      final id = map['deviceId']?.toString().trim();
+      if (id != null && id.isNotEmpty) {
+        nextDeviceId = id;
+      }
+    } else if (raw is String && raw.trim().isNotEmpty) {
+      nextDeviceId = raw.trim();
+    }
+
+    final changed = nextDeviceId != _pairedDeviceId;
+    _pairedDeviceId = nextDeviceId;
+
+    if (changed) {
+      _bindPairedDeviceStreams(nextDeviceId);
+    } else if (mounted) {
+      setState(() {});
+    }
+  }
+
+  Future<void> _refreshPairingOnce() async {
+    final user = _auth.currentUser;
+    if (user == null) {
+      if (mounted) {
+        setState(() {
+          _pairedDeviceId = null;
+          _deviceData = {};
+          _activities = [];
+          _deviceLoading = false;
+          _activityLoading = false;
+        });
+      }
+      return;
+    }
+
+    try {
+      final snap = await _database.ref('users/${user.uid}/device').get();
+      if (!mounted) return;
+      _syncPairingFromSnapshot(snap.value);
+    } catch (e) {
+      debugPrint('Pairing one-shot fetch error: $e');
+    }
+  }
+
+  void _listenToUserPairing() {
+    final user = _auth.currentUser;
+
+    if (user == null) {
+      setState(() {
+        _pairedDeviceId = null;
+        _deviceData = {};
+        _activities = [];
+        _deviceLoading = false;
+        _activityLoading = false;
+      });
+      return;
+    }
+
+    _userPairingSubscription?.cancel();
+    final ref = _database.ref('users/${user.uid}/device');
+
+    _userPairingSubscription = ref.onValue.listen(
+      (event) {
+        if (!mounted) return;
+        _syncPairingFromSnapshot(event.snapshot.value);
+      },
+      onError: (error) {
+        debugPrint('Pairing listener error: $error');
+        if (!mounted) return;
+        setState(() {
+          _pairedDeviceId = null;
+          _deviceData = {};
+          _activities = [];
+          _deviceLoading = false;
+          _activityLoading = false;
+        });
+      },
+    );
+  }
+
+  void _bindPairedDeviceStreams(String? deviceId) {
+    _deviceStatusSubscription?.cancel();
+    _deviceStatusSubscription = null;
+    _activitySubscription?.cancel();
+    _activitySubscription = null;
+
+    if (deviceId == null || deviceId.isEmpty) {
+      if (!mounted) return;
+
+      setState(() {
+        _deviceData = {};
+        _activities = [];
+        _deviceLoading = false;
+        _activityLoading = false;
+      });
+      return;
+    }
+
+    setState(() {
+      _deviceLoading = true;
+      _activityLoading = true;
+    });
+
+    _listenToDeviceStatus(deviceId);
+    _listenToRecentActivity(deviceId);
+  }
+
+  // ============================================================
   // DEVICE STATUS LISTENER
   // ============================================================
 
-  void _listenToDeviceStatus() {
+  void _listenToDeviceStatus(String deviceId) {
     final ref =
-        _database.ref('devices/$_deviceId');
+        _database.ref('devices/$deviceId');
 
     _deviceStatusSubscription =
         ref.onValue.listen(
       (event) {
-        if (!mounted) return;
+        if (!mounted || !_isDevicePaired) return;
 
         final value = event.snapshot.value;
 
@@ -198,17 +321,26 @@ class _HomeScreenState extends State<HomeScreen> {
   // ============================================================
 
   void _listenToSecurityAlerts() {
-    final ref =
-        _database.ref('anomalies');
+   final uid = _auth.currentUser?.uid;
+
+  if (uid == null) {
+    if (mounted) {
+      setState(() {
+        _securityAlerts = [];
+        _alertsLoading = false;
+      });
+    }
+    return;
+  }
+
+final ref = _database.ref('users/$uid/anomalies');
 
     _securityAlertsSubscription =
         ref.onValue.listen(
       (event) {
         if (!mounted) return;
 
-        final List<Map<String, dynamic>>
-            loadedAlerts = [];
-
+        final List<Map<String, dynamic>> loadedAlerts = [];
         final value =
             event.snapshot.value;
 
@@ -284,17 +416,27 @@ class _HomeScreenState extends State<HomeScreen> {
   // RECENT ACTIVITY REAL-TIME LISTENER
   // ============================================================
 
-  void _listenToRecentActivity() {
+  void _listenToRecentActivity(String deviceId) {
+    final uid = _auth.currentUser?.uid;
+    if (uid == null || uid.isEmpty) {
+      if (mounted) {
+        setState(() {
+          _activities = [];
+          _activityLoading = false;
+        });
+      }
+      return;
+    }
+
     final ref =
-        _database.ref('logs/$_deviceId');
+        _database.ref('users/$uid/logs/$deviceId');
 
     _activitySubscription =
         ref.onValue.listen(
       (event) {
-        if (!mounted) return;
+        if (!mounted || !_isDevicePaired) return;
 
-        final List<Map<String, dynamic>>
-            loadedActivities = [];
+        final List<Map<String, dynamic>> loadedActivities = [];
 
         final value =
             event.snapshot.value;
@@ -377,14 +519,11 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
 
-    _listenToDeviceStatus();
-
+    _listenToUserPairing();
+    _refreshPairingOnce();
     _listenToSecurityAlerts();
 
-    _listenToRecentActivity();
-
-    _deviceStatusTimer =
-        Timer.periodic(
+    _deviceStatusTimer = Timer.periodic(
       const Duration(seconds: 5),
       (_) {
         if (mounted) {
@@ -400,6 +539,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    _userPairingSubscription?.cancel();
+
     _deviceStatusSubscription?.cancel();
 
     _securityAlertsSubscription?.cancel();
@@ -416,9 +557,24 @@ class _HomeScreenState extends State<HomeScreen> {
   // ============================================================
 
   Future<void> _loadDashboardData() async {
+    await _refreshPairingOnce();
+
+    final deviceId = _pairedDeviceId;
+    if (deviceId == null || deviceId.isEmpty) {
+      if (mounted) {
+        setState(() {
+          _deviceData = {};
+          _activities = [];
+          _deviceLoading = false;
+          _activityLoading = false;
+        });
+      }
+      return;
+    }
+
     await Future.wait([
-      _loadDeviceData(),
-      _loadUserActivities(),
+      _loadDeviceData(deviceId),
+      _loadUserActivities(deviceId),
     ]);
   }
 
@@ -447,10 +603,10 @@ class _HomeScreenState extends State<HomeScreen> {
   // LOAD DEVICE DATA
   // ============================================================
 
-  Future<void> _loadDeviceData() async {
+  Future<void> _loadDeviceData(String deviceId) async {
     try {
       final snapshot = await _database
-          .ref('devices/$_deviceId')
+          .ref('devices/$deviceId')
           .get();
 
       if (!mounted) return;
@@ -496,17 +652,26 @@ class _HomeScreenState extends State<HomeScreen> {
   // LOAD RECENT ACTIVITIES
   // ============================================================
 
-  Future<void> _loadUserActivities() async {
+  Future<void> _loadUserActivities(String deviceId) async {
+    final uid = _auth.currentUser?.uid;
+    if (uid == null || uid.isEmpty) {
+      if (mounted) {
+        setState(() {
+          _activities = [];
+          _activityLoading = false;
+        });
+      }
+      return;
+    }
+
     try {
       final snapshot = await _database
-          .ref('logs/$_deviceId')
+          .ref('users/$uid/logs/$deviceId')
           .get();
 
       if (!mounted) return;
 
-      final List<Map<String, dynamic>>
-          loadedActivities = [];
-
+      final List<Map<String, dynamic>> loadedActivities = [];
       if (snapshot.exists &&
           snapshot.value is Map) {
         final rawActivities =
@@ -604,6 +769,10 @@ class _HomeScreenState extends State<HomeScreen> {
   // ============================================================
 
   bool get _isDeviceOnline {
+    if (!_isDevicePaired) {
+      return false;
+    }
+
     final lastSeen =
         _toInt(_deviceData['lastSeen']);
 
@@ -632,6 +801,10 @@ class _HomeScreenState extends State<HomeScreen> {
   // ============================================================
 
   String get _deviceStatus {
+    if (!_isDevicePaired) {
+      return 'Unpaired';
+    }
+
     if (_deviceLoading) {
       return 'Checking...';
     }
@@ -644,6 +817,10 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Color get _deviceStatusColor {
+    if (!_isDevicePaired) {
+      return _muted;
+    }
+
     if (_isDeviceOnline) {
       return _success;
     }
@@ -651,28 +828,17 @@ class _HomeScreenState extends State<HomeScreen> {
     return _danger;
   }
 
-  // ============================================================
-  // BATTERY
-  // ============================================================
 
-  String get _batteryText {
-    final battery =
-        _deviceData['battery'] ??
-            _deviceData['batteryLevel'] ??
-            _deviceData['battery_level'];
-
-    if (battery == null) {
-      return '--';
-    }
-
-    return '${battery.toString()}%';
-  }
 
   // ============================================================
   // CONNECTION
   // ============================================================
 
   String get _connectionText {
+    if (!_isDevicePaired) {
+      return '--';
+    }
+
     final connection =
         _deviceData['connection'] ??
             _deviceData['connectionType'] ??
@@ -695,6 +861,10 @@ class _HomeScreenState extends State<HomeScreen> {
   // ============================================================
 
   String get _firmwareText {
+    if (!_isDevicePaired) {
+      return '--';
+    }
+
     final firmware =
         _deviceData['firmware'] ??
             _deviceData['firmwareVersion'] ??
@@ -717,6 +887,10 @@ class _HomeScreenState extends State<HomeScreen> {
   // ============================================================
 
   String get _lastSyncText {
+    if (!_isDevicePaired) {
+      return 'Unpaired';
+    }
+
     final timestamp = _toInt(
       _deviceData['lastSeen'] ??
           _deviceData['last_seen'] ??
@@ -812,7 +986,18 @@ class _HomeScreenState extends State<HomeScreen> {
   // NAVIGATION ACTIONS
   // ============================================================
 
+  bool _requirePaired(String actionName) {
+    if (_isDevicePaired) return true;
+    _showSnackBar(
+      'Device is unpaired. Pair your device to $actionName.',
+      isError: true,
+    );
+    return false;
+  }
+
   void _openMonitor() {
+    if (!_requirePaired('monitor signals')) return;
+
     Navigator.push(
       context,
       MaterialPageRoute(
@@ -825,6 +1010,8 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _openControl() {
+    if (!_requirePaired('control the device')) return;
+
     Navigator.push(
       context,
       MaterialPageRoute(
@@ -1122,7 +1309,9 @@ class _HomeScreenState extends State<HomeScreen> {
                         title:
                             'Quick Actions',
                         subtitle:
-                            'Access CyberPulse tools',
+                            _isDevicePaired
+                                ? 'Access CyberPulse tools'
+                                : 'Pair a device to unlock tools',
                       ),
 
                       const SizedBox(
@@ -1384,9 +1573,11 @@ class _HomeScreenState extends State<HomeScreen> {
         borderRadius:
             BorderRadius.circular(22),
         border: Border.all(
-          color: _accent.withValues(
-            alpha: 0.18,
-          ),
+          color: _isDevicePaired
+              ? _accent.withValues(
+                  alpha: 0.18,
+                )
+              : _border,
         ),
       ),
       child: Column(
@@ -1398,18 +1589,23 @@ class _HomeScreenState extends State<HomeScreen> {
                 width: 44,
                 decoration:
                     BoxDecoration(
-                  color:
-                      _accent.withValues(
-                    alpha: 0.1,
-                  ),
+                  color: _isDevicePaired
+                      ? _accent.withValues(
+                          alpha: 0.1,
+                        )
+                      : _field,
                   borderRadius:
                       BorderRadius.circular(
                     14,
                   ),
                 ),
                 child: Icon(
-                  Icons.memory_rounded,
-                  color: _accent,
+                  _isDevicePaired
+                      ? Icons.memory_rounded
+                      : Icons.link_off_rounded,
+                  color: _isDevicePaired
+                      ? _accent
+                      : _muted,
                   size: 24,
                 ),
               ),
@@ -1422,7 +1618,9 @@ class _HomeScreenState extends State<HomeScreen> {
                       CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'CyberPulse Device',
+                      _isDevicePaired
+                          ? 'CyberPulse Device'
+                          : 'No Device Paired',
                       style: TextStyle(
                         color: _text,
                         fontSize: 16,
@@ -1436,7 +1634,9 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
 
                     Text(
-                      'ESP32_CP_DEVICE',
+                      _isDevicePaired
+                          ? _activeDeviceId.toUpperCase()
+                          : 'Pair $_defaultDeviceId in Settings to use hardware',
                       style: TextStyle(
                         color: _muted,
                         fontSize: 11,
@@ -1461,16 +1661,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
           Row(
             children: [
-              Expanded(
-                child:
-                    _buildDeviceMetric(
-                  icon: Icons
-                      .battery_5_bar_rounded,
-                  label: 'Battery',
-                  value:
-                      _batteryText,
-                ),
-              ),
+            
 
               Expanded(
                 child:
@@ -1654,16 +1845,11 @@ class _HomeScreenState extends State<HomeScreen> {
   // SECURITY OVERVIEW
   // ============================================================
 
-
-bool _isAlertAcknowledged(Map<String, dynamic> alert) {
+  bool _isAlertAcknowledged(Map<String, dynamic> alert) {
     final value = alert['acknowledged'];
     if (value is bool) return value;
     return value?.toString().toLowerCase() == 'true';
   }
-
-  // ============================================================
-  // SECURITY OVERVIEW
-  // ============================================================
 
   Widget _buildSecurityOverview() {
     final totalAlerts = _securityAlerts.length;
@@ -1771,6 +1957,7 @@ bool _isAlertAcknowledged(Map<String, dynamic> alert) {
       ),
     );
   }
+
   // ============================================================
   // SECTION TITLE
   // ============================================================
@@ -1829,14 +2016,16 @@ bool _isAlertAcknowledged(Map<String, dynamic> alert) {
       _buildActionCard(
         icon: Icons.radar_rounded,
         title: 'Monitor',
-        subtitle: 'View signals',
+        subtitle:
+            _isDevicePaired ? 'View signals' : 'Unpaired',
         onTap: _openMonitor,
       ),
 
       _buildActionCard(
         icon: Icons.tune_rounded,
         title: 'Control',
-        subtitle: 'Manage device',
+        subtitle:
+            _isDevicePaired ? 'Manage device' : 'Unpaired',
         onTap: _openControl,
       ),
     ];
@@ -1955,6 +2144,15 @@ bool _isAlertAcknowledged(Map<String, dynamic> alert) {
   // ============================================================
 
   Widget _buildRecentActivity() {
+    if (!_isDevicePaired) {
+      return _buildEmptyActivityCard(
+        icon: Icons.link_off_rounded,
+        title: 'No device paired',
+        subtitle:
+            'Pair your CyberPulse device to see live device activity.',
+      );
+    }
+
     if (_activityLoading) {
       return _buildEmptyActivityCard(
         icon:

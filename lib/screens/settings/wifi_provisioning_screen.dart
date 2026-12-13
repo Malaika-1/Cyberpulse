@@ -1,6 +1,7 @@
-
 import 'dart:async';
 
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 
@@ -16,8 +17,13 @@ class WifiProvisioningScreen extends StatefulWidget {
 
 class _WifiProvisioningScreenState
     extends State<WifiProvisioningScreen> {
+  static const String _targetDeviceId = 'esp32_CP_DEVICE';
+  static const String _targetDeviceName = 'CyberPulse ESP32';
+
   final BleProvisioningService _bleService =
       BleProvisioningService();
+  final FirebaseAuth _auth = FirebaseAuth.instance;
+  final FirebaseDatabase _database = FirebaseDatabase.instance;
 
   final TextEditingController _ssidController =
       TextEditingController();
@@ -29,7 +35,9 @@ class _WifiProvisioningScreenState
 
   StreamSubscription<List<ScanResult>>? _scanSubscription;
   StreamSubscription<String>? _statusSubscription;
+  StreamSubscription<DatabaseEvent>? _pairingSubscription;
 
+  bool _isPaired = false;
   bool _scanning = false;
   bool _connecting = false;
   bool _sending = false;
@@ -72,7 +80,80 @@ class _WifiProvisioningScreenState
   void initState() {
     super.initState();
 
+    _listenToPairing();
     _listenToBleEvents();
+  }
+
+  bool _parseIsPaired(dynamic raw) {
+    if (raw == null) return false;
+
+    if (raw is String) {
+      final trimmed = raw.trim();
+      return trimmed == _targetDeviceId ||
+          trimmed == _targetDeviceName;
+    }
+
+    if (raw is Map) {
+      final map = Map<dynamic, dynamic>.from(raw);
+      final hasDeviceIdKey = map.containsKey('deviceId');
+      final id = map['deviceId']?.toString().trim() ?? '';
+
+      if (hasDeviceIdKey) {
+        return id == _targetDeviceId || id == _targetDeviceName;
+      }
+
+      return map.isNotEmpty;
+    }
+
+    return false;
+  }
+
+  void _listenToPairing() {
+    final user = _auth.currentUser;
+    if (user == null) {
+      if (mounted) {
+        setState(() {
+          _isPaired = false;
+          _status =
+              'Device is unpaired. Pair CyberPulse before configuring Wi-Fi.';
+        });
+      }
+      return;
+    }
+
+    _pairingSubscription?.cancel();
+    _pairingSubscription = _database
+        .ref('users/${user.uid}/device')
+        .onValue
+        .listen(
+      (event) {
+        if (!mounted) return;
+
+        final nextPaired = _parseIsPaired(event.snapshot.value);
+        if (nextPaired != _isPaired) {
+          setState(() {
+            _isPaired = nextPaired;
+            if (!_isPaired) {
+              _sending = false;
+              _status =
+                  'Device is unpaired. Pair CyberPulse before configuring Wi-Fi.';
+            } else if (!_connected && !_scanning && !_connecting) {
+              _status = 'Connect to your CyberPulse device.';
+            }
+          });
+        }
+      },
+      onError: (error) {
+        debugPrint('Wi-Fi Provisioning pairing listener error: $error');
+        if (!mounted) return;
+        setState(() {
+          _isPaired = false;
+          _sending = false;
+          _status =
+              'Device is unpaired. Pair CyberPulse before configuring Wi-Fi.';
+        });
+      },
+    );
   }
 
   void _listenToBleEvents() {
@@ -111,6 +192,13 @@ class _WifiProvisioningScreenState
   // ============================================================
 
   Future<void> _scanDevices() async {
+    if (!_isPaired) {
+      _showMessage(
+        'Device is unpaired. Pair CyberPulse before provisioning Wi-Fi.',
+      );
+      return;
+    }
+
     if (_scanning || _connecting) return;
 
     setState(() {
@@ -158,6 +246,13 @@ class _WifiProvisioningScreenState
   Future<void> _connectToDevice(
     BluetoothDevice device,
   ) async {
+    if (!_isPaired) {
+      _showMessage(
+        'Device is unpaired. Pair CyberPulse before connecting.',
+      );
+      return;
+    }
+
     if (_connecting) return;
 
     setState(() {
@@ -178,7 +273,7 @@ class _WifiProvisioningScreenState
           _connectedDeviceName =
               device.platformName.isNotEmpty
                   ? device.platformName
-                  : 'CyberPulse';
+                  : _targetDeviceName;
 
           _status = 'Connected to CyberPulse.';
         } else {
@@ -224,6 +319,13 @@ class _WifiProvisioningScreenState
   Future<void> _sendCredentials() async {
     final ssid = _ssidController.text.trim();
     final password = _passwordController.text;
+
+    if (!_isPaired) {
+      _showMessage(
+        'Device is unpaired. Pair CyberPulse before sending Wi-Fi credentials.',
+      );
+      return;
+    }
 
     if (!_connected) {
       _showMessage('Connect to CyberPulse first.');
@@ -312,7 +414,7 @@ class _WifiProvisioningScreenState
 
     return advertisedName.isNotEmpty
         ? advertisedName
-        : 'CyberPulse ESP32';
+        : _targetDeviceName;
   }
 
   // ============================================================
@@ -364,7 +466,9 @@ class _WifiProvisioningScreenState
                   borderRadius: BorderRadius.circular(14),
                 ),
                 child: Icon(
-                  Icons.bluetooth_rounded,
+                  !_isPaired
+                      ? Icons.link_off_rounded
+                      : Icons.bluetooth_rounded,
                   color: _accent,
                   size: 27,
                 ),
@@ -375,19 +479,21 @@ class _WifiProvisioningScreenState
                   crossAxisAlignment:
                       CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      'CyberPulse ESP32',
-                      style: TextStyle(
+                    Text(
+                      _isPaired ? _targetDeviceName : 'No Device Paired',
+                      style: const TextStyle(
                         fontWeight: FontWeight.w700,
                         fontSize: 16,
                       ),
                     ),
                     const SizedBox(height: 5),
                     Text(
-                      _connected
-                          ? _connectedDeviceName ??
-                              'Connected'
-                          : 'Bluetooth provisioning',
+                      !_isPaired
+                          ? 'Pair CyberPulse to configure Wi-Fi'
+                          : _connected
+                              ? _connectedDeviceName ??
+                                  'Connected'
+                              : 'Bluetooth provisioning',
                       style: TextStyle(
                         color: _muted,
                         fontSize: 12,
@@ -402,18 +508,26 @@ class _WifiProvisioningScreenState
                   vertical: 6,
                 ),
                 decoration: BoxDecoration(
-                  color: (_connected
-                          ? Colors.green
-                          : Colors.orange)
+                  color: (!_isPaired
+                          ? Colors.orange
+                          : _connected
+                              ? Colors.green
+                              : Colors.orange)
                       .withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(20),
                 ),
-               child: Text(
-                  _connected ? 'BLE Connected' : 'BLE Idle',
+                child: Text(
+                  !_isPaired
+                      ? 'Unpaired'
+                      : _connected
+                          ? 'BLE Connected'
+                          : 'BLE Idle',
                   style: TextStyle(
-                    color: _connected
-                        ? Colors.green
-                        : Colors.orange,
+                    color: !_isPaired
+                        ? Colors.orange
+                        : _connected
+                            ? Colors.green
+                            : Colors.orange,
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
                   ),
@@ -443,7 +557,7 @@ class _WifiProvisioningScreenState
             SizedBox(
               width: double.infinity,
               child: ElevatedButton.icon(
-                onPressed: _scanning || _connecting
+                onPressed: (!_isPaired || _scanning || _connecting)
                     ? null
                     : _scanDevices,
                 icon: _scanning
@@ -454,11 +568,17 @@ class _WifiProvisioningScreenState
                           strokeWidth: 2,
                         ),
                       )
-                    : const Icon(Icons.bluetooth_searching),
+                    : Icon(
+                        !_isPaired
+                            ? Icons.lock_outline_rounded
+                            : Icons.bluetooth_searching,
+                      ),
                 label: Text(
-                  _scanning
-                      ? 'Scanning...'
-                      : 'Scan for CyberPulse',
+                  !_isPaired
+                      ? 'Device Unpaired'
+                      : _scanning
+                          ? 'Scanning...'
+                          : 'Scan for CyberPulse',
                 ),
               ),
             ),
@@ -527,7 +647,7 @@ class _WifiProvisioningScreenState
                       size: 16,
                       color: _accent,
                     ),
-              onTap: _connected || _connecting
+              onTap: (!_isPaired || _connected || _connecting)
                   ? null
                   : () => _connectToDevice(device),
             ),
@@ -570,7 +690,7 @@ class _WifiProvisioningScreenState
           // SSID
           TextField(
             controller: _ssidController,
-            enabled: _connected && !_sending,
+            enabled: _isPaired && _connected && !_sending,
             textInputAction: TextInputAction.next,
             decoration: InputDecoration(
               labelText: 'Wi-Fi Network Name',
@@ -589,7 +709,7 @@ class _WifiProvisioningScreenState
           // PASSWORD
           TextField(
             controller: _passwordController,
-            enabled: _connected && !_sending,
+            enabled: _isPaired && _connected && !_sending,
             obscureText: _hidePassword,
             decoration: InputDecoration(
               labelText: 'Wi-Fi Password',
@@ -622,7 +742,7 @@ class _WifiProvisioningScreenState
             height: 50,
             child: ElevatedButton.icon(
               onPressed:
-                  !_connected || _sending
+                  (!_isPaired || !_connected || _sending)
                       ? null
                       : _sendCredentials,
               icon: _sending
@@ -633,11 +753,17 @@ class _WifiProvisioningScreenState
                         strokeWidth: 2,
                       ),
                     )
-                  : const Icon(Icons.send_rounded),
+                  : Icon(
+                      !_isPaired
+                          ? Icons.lock_outline_rounded
+                          : Icons.send_rounded,
+                    ),
               label: Text(
-                _sending
-                    ? 'Sending...'
-                    : 'Configure ESP32 Wi-Fi',
+                !_isPaired
+                    ? 'Device Unpaired'
+                    : _sending
+                        ? 'Sending...'
+                        : 'Configure ESP32 Wi-Fi',
               ),
             ),
           ),
@@ -789,6 +915,7 @@ class _WifiProvisioningScreenState
   void dispose() {
     _scanSubscription?.cancel();
     _statusSubscription?.cancel();
+    _pairingSubscription?.cancel();
 
     _ssidController.dispose();
     _passwordController.dispose();

@@ -1,12 +1,14 @@
 import 'dart:async';
 
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
 
+import '../../services/device_pairing_guard.dart';
+import '../../services/device_user_service.dart';
+
 class IrControlScreen extends StatefulWidget {
   final bool isStudentResearcher;
-
-  
 
   const IrControlScreen({
     super.key,
@@ -24,40 +26,45 @@ class _IrControlScreenState extends State<IrControlScreen> {
 
   static const String deviceId = 'esp32_CP_DEVICE';
 
-
   // ============================================================
   // FIREBASE
   // ============================================================
 
   final FirebaseDatabase _database = FirebaseDatabase.instance;
+  final FirebaseAuth _auth = FirebaseAuth.instance;
 
   DatabaseReference get _deviceRef =>
       _database.ref().child('devices').child(deviceId);
 
-      DatabaseReference get _irAppliancesRef =>
-    _irRef.child('appliances');
+  DatabaseReference? get _irAppliancesRef {
+    final uid = _auth.currentUser?.uid;
+    if (uid == null) return null;
+    return _database.ref('users/$uid/ir/appliances');
+  }
 
-  // CORRECT IR ROOT:
-  //
-  // /ir
-  //   /esp32_CP_DEVICE
-  //      /command
-  //      /result
-  //      /status
-  //      /appliances
-  //
-  DatabaseReference get _irRef =>
-      _database.ref().child('ir').child(deviceId);
+  DatabaseReference? get _irCommandRef {
+    final uid = _auth.currentUser?.uid;
+    if (uid == null) return null;
 
-  DatabaseReference get _irCommandRef =>
-      _irRef.child('command');
+    return _database.ref('users/$uid/ir/$deviceId/command');
+  }
 
-  DatabaseReference get _irResultRef =>
-      _irRef.child('result');
+  DatabaseReference? get _irResultRef {
+    final uid = _auth.currentUser?.uid;
+    if (uid == null) return null;
 
-      Stream<DatabaseEvent>? _deviceStatusStream;
+    return _database.ref('users/$uid/ir/$deviceId/result');
+  }
 
-      
+  DatabaseReference? get _pairedDeviceRef {
+    final uid = _auth.currentUser?.uid;
+    if (uid == null) return null;
+
+    return _database.ref('users/$uid/device');
+  }
+
+  Stream<DatabaseEvent>? _deviceStatusStream;
+  StreamSubscription<DatabaseEvent>? _pairingSubscription;
 
   // ============================================================
   // STATE
@@ -65,6 +72,9 @@ class _IrControlScreenState extends State<IrControlScreen> {
 
   IrAppliance? _selectedAppliance;
   IrButton? _selectedButton;
+
+  bool _isDevicePaired = false;
+  bool _isCheckingPairing = true;
 
   bool _isSending = false;
 
@@ -80,23 +90,109 @@ class _IrControlScreenState extends State<IrControlScreen> {
   // ============================================================
   // INIT
   // ============================================================
- @override
-void initState() {
-  super.initState();
 
-  _deviceStatusStream = _deviceRef.onValue;
+  @override
+  void initState() {
+    super.initState();
 
-  _startResultListener();
-}
+    _deviceStatusStream = _deviceRef.onValue;
+
+    _listenForPairing();
+    _startResultListener();
+  }
+
+  // ============================================================
+  // PAIRING LISTENER
+  // ============================================================
+
+  void _listenForPairing() {
+    final ref = _pairedDeviceRef;
+    if (ref == null) {
+      _isCheckingPairing = false;
+      _isDevicePaired = false;
+      _statusText = 'Device not paired';
+      return;
+    }
+
+    _pairingSubscription = ref.onValue.listen((event) {
+      if (!mounted) return;
+      final raw = event.snapshot.value;
+      String? pairedId;
+
+      if (raw is Map) {
+        pairedId = raw['deviceId']?.toString().trim();
+      } else if (raw is String) {
+        pairedId = raw.trim();
+      }
+
+      final paired = pairedId != null && pairedId.isNotEmpty;
+      setState(() {
+        _isCheckingPairing = false;
+        _isDevicePaired = paired;
+        if (!paired && !_isSending) {
+          _statusText = 'Device not paired. Pair CyberPulse to replay IR buttons.';
+          _statusSuccess = false;
+        } else if (paired && _statusText.startsWith('Device not paired')) {
+          _statusText = 'Ready';
+        }
+      });
+    }, onError: (_) {
+      if (!mounted) return;
+      setState(() {
+        _isCheckingPairing = false;
+        _isDevicePaired = false;
+      });
+    });
+  }
 
 
-
+List<Widget> _importantButtonInfoRows(
+    IrButton button,
+    Color text,
+    Color muted,
+  ) {
+    return [
+      _infoRow(
+        'Protocol',
+        button.protocol.isEmpty ? 'IR' : button.protocol,
+        text,
+        muted,
+      ),
+      if (widget.isStudentResearcher) ...[
+        if (button.captureType.isNotEmpty)
+          _infoRow(
+            'Capture Type',
+            button.captureType,
+            text,
+            muted,
+          ),
+        if (button.bits.isNotEmpty)
+          _infoRow(
+            'Bits',
+            button.bits,
+            text,
+            muted,
+          ),
+        if (button.value.isNotEmpty)
+          _infoRow(
+            'Value',
+            button.value,
+            text,
+            muted,
+          ),
+      ],
+    ];
+  }
   // ============================================================
   // RESULT LISTENER
   // ============================================================
 
   void _startResultListener() {
-    _resultSubscription = _irResultRef.onValue.listen((event) {
+    final resultRef = _irResultRef;
+
+    if (resultRef == null) return;
+
+    _resultSubscription = resultRef.onValue.listen((event) {
       final value = event.snapshot.value;
 
       if (value == null || value is! Map) {
@@ -131,17 +227,15 @@ void initState() {
         _statusSuccess = success;
 
         if (success) {
-          _statusText =
-              message?.isNotEmpty == true
-                  ? message!
-                  : 'IR command replayed successfully.';
+          _statusText = message?.isNotEmpty == true
+              ? message!
+              : 'IR command replayed successfully.';
         } else {
-          _statusText =
-              message?.isNotEmpty == true
-                  ? message!
-                  : status?.isNotEmpty == true
-                      ? status!
-                      : 'CyberPulse could not replay the IR command.';
+          _statusText = message?.isNotEmpty == true
+              ? message!
+              : status?.isNotEmpty == true
+                  ? status!
+                  : 'CyberPulse could not replay the IR command.';
         }
       });
 
@@ -167,6 +261,7 @@ void initState() {
   void dispose() {
     _commandTimeout?.cancel();
     _resultSubscription?.cancel();
+    _pairingSubscription?.cancel();
 
     super.dispose();
   }
@@ -176,180 +271,180 @@ void initState() {
   // ============================================================
 
   @override
-  @override
-Widget build(BuildContext context) {
-  final theme = Theme.of(context);
-  final colors = theme.colorScheme;
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
 
-  final isDark = theme.brightness == Brightness.dark;
-  final background = theme.scaffoldBackgroundColor;
-  final card = colors.surface;
-  final text = colors.onSurface;
-  final muted = colors.onSurface.withValues(alpha: 0.62);
-  final accent = colors.primary;
+    final isDark = theme.brightness == Brightness.dark;
+    final background = theme.scaffoldBackgroundColor;
+    final card = colors.surface;
+    final text = colors.onSurface;
+    final muted = colors.onSurface.withValues(alpha: 0.62);
+    final accent = colors.primary;
 
-  final border = colors.onSurface.withValues(
-    alpha: isDark ? 0.055 : 0.10,
-  );
+    final border = colors.onSurface.withValues(
+      alpha: isDark ? 0.055 : 0.10,
+    );
 
-  final field = isDark
-      ? const Color(0xFF151E31)
-      : const Color(0xFFF0F4F5);
+    final field = isDark
+        ? const Color(0xFF151E31)
+        : const Color(0xFFF0F4F5);
 
-  return Scaffold(
-    backgroundColor: background,
-    appBar: AppBar(
+    return Scaffold(
       backgroundColor: background,
-      elevation: 0,
-      title: Text(
-        'IR Control',
-        style: TextStyle(
-          color: text,
-          fontWeight: FontWeight.w800,
+      appBar: AppBar(
+        backgroundColor: background,
+        elevation: 0,
+        title: Text(
+          'IR Control',
+          style: TextStyle(
+            color: text,
+            fontWeight: FontWeight.w800,
+          ),
         ),
       ),
-    ),
 
-    // ONE DEVICE STATUS LISTENER FOR THE WHOLE SCREEN
-    body: StreamBuilder<DatabaseEvent>(
-      stream: _deviceStatusStream,
-      builder: (context, deviceSnapshot) {
-        final deviceStatus = _getDeviceStatus(deviceSnapshot);
+      // ONE DEVICE STATUS LISTENER FOR THE WHOLE SCREEN
+      body: StreamBuilder<DatabaseEvent>(
+        stream: _deviceStatusStream,
+        builder: (context, deviceSnapshot) {
+          final deviceStatus = _getDeviceStatus(deviceSnapshot);
 
-        // Appliance listener remains separate because it
-        // listens to a different Firebase path.
-        return StreamBuilder<DatabaseEvent>(
-          stream: _irAppliancesRef.onValue,
-          builder: (context, snapshot) {
-            final appliances = _parseAppliances(snapshot);
+          // Appliance listener remains separate because it
+          // listens to a different Firebase path.
+          return StreamBuilder<DatabaseEvent>(
+            stream: _irAppliancesRef?.onValue ??
+                const Stream<DatabaseEvent>.empty(),
+            builder: (context, snapshot) {
+              final appliances = _parseAppliances(snapshot);
 
-            _synchronizeSelection(appliances);
+              _synchronizeSelection(appliances);
 
-            return SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(20, 10, 20, 30),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'INFRARED CONTROL',
-                    style: TextStyle(
-                      color: accent,
-                      fontSize: 9,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 1.2,
-                    ),
-                  ),
-
-                  const SizedBox(height: 7),
-
-                  Text(
-                    'IR Control',
-                    style: TextStyle(
-                      color: text,
-                      fontSize: 27,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-
-                  const SizedBox(height: 7),
-
-                  Text(
-                    'Replay saved IR buttons for authorized devices.',
-                    style: TextStyle(
-                      color: muted,
-                      fontSize: 11,
-                      height: 1.5,
-                    ),
-                  ),
-
-                  const SizedBox(height: 23),
-
-                  // DEVICE STATUS — NO NESTED LISTENER
-                  _deviceStatusCard(
-                    isOnline: deviceStatus.isOnline,
-                    isLoading: deviceStatus.isLoading,
-                    card: card,
-                    text: text,
-                    muted: muted,
-                    accent: accent,
-                    border: border,
-                  ),
-
-                  const SizedBox(height: 22),
-
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          'SAVED IR DEVICES',
-                          style: TextStyle(
-                            color: muted,
-                            fontSize: 10,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: 1,
-                          ),
-                        ),
+              return SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 10, 20, 30),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'INFRARED CONTROL',
+                      style: TextStyle(
+                        color: accent,
+                        fontSize: 9,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 1.2,
                       ),
-                      Text(
-                        '${appliances.length} device'
-                        '${appliances.length == 1 ? '' : 's'}',
-                        style: TextStyle(
-                          color: muted,
-                          fontSize: 10,
-                        ),
+                    ),
+
+                    const SizedBox(height: 7),
+
+                    Text(
+                      'IR Control',
+                      style: TextStyle(
+                        color: text,
+                        fontSize: 27,
+                        fontWeight: FontWeight.w800,
                       ),
-                    ],
-                  ),
+                    ),
 
-                  const SizedBox(height: 11),
+                    const SizedBox(height: 7),
 
-                  if (appliances.isEmpty)
-                    _emptyState(
+                    Text(
+                      'Replay saved IR buttons for authorized devices.',
+                      style: TextStyle(
+                        color: muted,
+                        fontSize: 11,
+                        height: 1.5,
+                      ),
+                    ),
+
+                    const SizedBox(height: 23),
+
+                    // DEVICE STATUS — NO NESTED LISTENER
+                    _deviceStatusCard(
+                      isOnline: deviceStatus.isOnline,
+                      isLoading: deviceStatus.isLoading,
                       card: card,
                       text: text,
                       muted: muted,
+                      accent: accent,
+                      border: border,
                     ),
 
-                  if (appliances.isNotEmpty)
-                    ...appliances.map(
-                      (appliance) => _applianceTile(
-                        appliance,
-                        isDeviceOnline: deviceStatus.isOnline,
-                        isDeviceLoading: deviceStatus.isLoading,
+                    const SizedBox(height: 22),
+
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'SAVED IR DEVICES',
+                            style: TextStyle(
+                              color: muted,
+                              fontSize: 10,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 1,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          '${appliances.length} device'
+                          '${appliances.length == 1 ? '' : 's'}',
+                          style: TextStyle(
+                            color: muted,
+                            fontSize: 10,
+                          ),
+                        ),
+                      ],
+                    ),
+
+                    const SizedBox(height: 11),
+
+                    if (appliances.isEmpty)
+                      _emptyState(
                         card: card,
-                        field: field,
                         text: text,
                         muted: muted,
-                        accent: accent,
-                        border: border,
                       ),
+
+                    if (appliances.isNotEmpty)
+                      ...appliances.map(
+                        (appliance) => _applianceTile(
+                          appliance,
+                          isDeviceOnline: deviceStatus.isOnline,
+                          isDeviceLoading: deviceStatus.isLoading,
+                          card: card,
+                          field: field,
+                          text: text,
+                          muted: muted,
+                          accent: accent,
+                          border: border,
+                        ),
+                      ),
+
+                    const SizedBox(height: 20),
+
+                    _commandStatus(
+                      card: card,
+                      text: text,
+                      muted: muted,
+                      border: border,
                     ),
 
-                  const SizedBox(height: 20),
+                    const SizedBox(height: 16),
 
-                  _commandStatus(
-                    card: card,
-                    text: text,
-                    muted: muted,
-                    border: border,
-                  ),
-
-                  const SizedBox(height: 16),
-
-                  _safetyNotice(
-                    field: field,
-                    muted: muted,
-                    accent: accent,
-                  ),
-                ],
-              ),
-            );
-          },
-        );
-      },
-    ),
-  );
-}
+                    _safetyNotice(
+                      field: field,
+                      muted: muted,
+                      accent: accent,
+                    ),
+                  ],
+                ),
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
 
   // ============================================================
   // PARSE APPLIANCES
@@ -370,30 +465,7 @@ Widget build(BuildContext context) {
 
     final data = Map<dynamic, dynamic>.from(value);
 
-    /*
-     * CORRECT FIREBASE STRUCTURE:
-     *
-     * ir
-     *   esp32_CP_DEVICE
-     *     appliances
-     *       applianceId
-     *         name
-     *         type
-     *         buttons
-     *           buttonId
-     *             name
-     *             buttonName
-     *             captureId
-     *             captureType
-     *             protocol
-     *             protocolId
-     *             bits
-     *             value
-     *             capturedAt
-     */
-
-   final appliancesMap =
-    Map<dynamic, dynamic>.from(data);
+    final appliancesMap = Map<dynamic, dynamic>.from(data);
 
     final result = <IrAppliance>[];
 
@@ -403,34 +475,27 @@ Widget build(BuildContext context) {
           return;
         }
 
-        final applianceData =
-            Map<dynamic, dynamic>.from(
+        final applianceData = Map<dynamic, dynamic>.from(
           applianceValue,
         );
 
         // IMPORTANT:
         // Firebase child key is the real appliance ID.
-        final applianceId =
-            applianceKey.toString();
+        final applianceId = applianceKey.toString();
 
-        final applianceName =
-            applianceData['name']?.toString() ??
-                applianceData['deviceName']
-                    ?.toString() ??
-                applianceId;
+        final applianceName = applianceData['name']?.toString() ??
+            applianceData['deviceName']?.toString() ??
+            applianceId;
 
         final applianceType =
-            applianceData['type']?.toString() ??
-                'Device';
+            applianceData['type']?.toString() ?? 'Device';
 
-        final buttonsValue =
-            applianceData['buttons'];
+        final buttonsValue = applianceData['buttons'];
 
         final buttons = <IrButton>[];
 
         if (buttonsValue is Map) {
-          final buttonMap =
-              Map<dynamic, dynamic>.from(
+          final buttonMap = Map<dynamic, dynamic>.from(
             buttonsValue,
           );
 
@@ -440,8 +505,7 @@ Widget build(BuildContext context) {
                 return;
               }
 
-              final buttonData =
-                  Map<dynamic, dynamic>.from(
+              final buttonData = Map<dynamic, dynamic>.from(
                 buttonValue,
               );
 
@@ -481,9 +545,7 @@ Widget build(BuildContext context) {
     }
 
     final matches = appliances.where(
-      (item) =>
-          item.id ==
-          _selectedAppliance!.id,
+      (item) => item.id == _selectedAppliance!.id,
     );
 
     if (matches.isEmpty) {
@@ -497,16 +559,12 @@ Widget build(BuildContext context) {
     _selectedAppliance = updated;
 
     if (_selectedButton != null) {
-      final buttonMatches =
-          updated.buttons.where(
-        (item) =>
-            item.id ==
-            _selectedButton!.id,
+      final buttonMatches = updated.buttons.where(
+        (item) => item.id == _selectedButton!.id,
       );
 
       if (buttonMatches.isNotEmpty) {
-        _selectedButton =
-            buttonMatches.first;
+        _selectedButton = buttonMatches.first;
       } else {
         _selectedButton = null;
       }
@@ -520,8 +578,7 @@ Widget build(BuildContext context) {
   _DeviceStatus _getDeviceStatus(
     AsyncSnapshot<DatabaseEvent> snapshot,
   ) {
-    if (snapshot.connectionState ==
-        ConnectionState.waiting) {
+    if (snapshot.connectionState == ConnectionState.waiting) {
       return const _DeviceStatus(
         isOnline: false,
         isLoading: true,
@@ -535,8 +592,7 @@ Widget build(BuildContext context) {
       );
     }
 
-    final value =
-        snapshot.data?.snapshot.value;
+    final value = snapshot.data?.snapshot.value;
 
     if (value == null || value is! Map) {
       return const _DeviceStatus(
@@ -545,8 +601,7 @@ Widget build(BuildContext context) {
       );
     }
 
-    final data =
-        Map<dynamic, dynamic>.from(value);
+    final data = Map<dynamic, dynamic>.from(value);
 
     final lastSeen = _toInt(
       data['lastSeen'],
@@ -560,20 +615,13 @@ Widget build(BuildContext context) {
     }
 
     final lastSeenMs =
-        lastSeen < 1000000000000
-            ? lastSeen * 1000
-            : lastSeen;
+        lastSeen < 1000000000000 ? lastSeen * 1000 : lastSeen;
 
-    final now =
-        DateTime.now()
-            .millisecondsSinceEpoch;
+    final now = DateTime.now().millisecondsSinceEpoch;
 
-    final difference =
-        now - lastSeenMs;
+    final difference = now - lastSeenMs;
 
-    final online =
-        difference >= 0 &&
-        difference <= 30000;
+    final online = difference >= 0 && difference <= 30000;
 
     return _DeviceStatus(
       isOnline: online,
@@ -617,44 +665,46 @@ Widget build(BuildContext context) {
     required Color accent,
     required Color border,
   }) {
-    final statusColor = isLoading
-        ? Colors.orange
-        : isOnline
-            ? Colors.green
-            : Colors.red;
+    final statusColor = (!_isDevicePaired && !_isCheckingPairing)
+        ? Colors.red
+        : isLoading
+            ? Colors.orange
+            : isOnline
+                ? Colors.green
+                : Colors.red;
 
-    final statusText = isLoading
+    final statusText = (_isCheckingPairing || isLoading)
         ? 'Checking...'
-        : isOnline
-            ? 'Online'
-            : 'Offline';
+        : !_isDevicePaired
+            ? 'Unpaired'
+            : isOnline
+                ? 'Online'
+                : 'Offline';
+
+    final subtitle = (!_isDevicePaired && !_isCheckingPairing)
+        ? 'Device not paired — pair to enable IR replay'
+        : 'IR controller';
 
     return Container(
       padding: const EdgeInsets.all(16),
-
       decoration: BoxDecoration(
         color: card,
-        borderRadius:
-            BorderRadius.circular(19),
+        borderRadius: BorderRadius.circular(19),
         border: Border.all(
           color: border,
         ),
       ),
-
       child: Row(
         children: [
           Container(
             width: 46,
             height: 46,
-
             decoration: BoxDecoration(
               color: accent.withValues(
                 alpha: 0.09,
               ),
-              borderRadius:
-                  BorderRadius.circular(13),
+              borderRadius: BorderRadius.circular(13),
             ),
-
             child: Icon(
               Icons.settings_remote_rounded,
               color: accent,
@@ -666,24 +716,21 @@ Widget build(BuildContext context) {
 
           Expanded(
             child: Column(
-              crossAxisAlignment:
-                  CrossAxisAlignment.start,
-
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   'CyberPulse ESP32',
                   style: TextStyle(
                     color: text,
                     fontSize: 13,
-                    fontWeight:
-                        FontWeight.w700,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
 
                 const SizedBox(height: 4),
 
                 Text(
-                  'IR controller',
+                  subtitle,
                   style: TextStyle(
                     color: muted,
                     fontSize: 10,
@@ -694,34 +741,25 @@ Widget build(BuildContext context) {
           ),
 
           Container(
-            padding:
-                const EdgeInsets.symmetric(
+            padding: const EdgeInsets.symmetric(
               horizontal: 9,
               vertical: 6,
             ),
-
             decoration: BoxDecoration(
               color: statusColor.withValues(
                 alpha: 0.10,
               ),
-              borderRadius:
-                  BorderRadius.circular(20),
+              borderRadius: BorderRadius.circular(20),
             ),
-
             child: Row(
-              mainAxisSize:
-                  MainAxisSize.min,
-
+              mainAxisSize: MainAxisSize.min,
               children: [
                 Container(
                   width: 7,
                   height: 7,
-
-                  decoration:
-                      BoxDecoration(
+                  decoration: BoxDecoration(
                     color: statusColor,
-                    shape:
-                        BoxShape.circle,
+                    shape: BoxShape.circle,
                   ),
                 ),
 
@@ -732,8 +770,7 @@ Widget build(BuildContext context) {
                   style: TextStyle(
                     color: statusColor,
                     fontSize: 10,
-                    fontWeight:
-                        FontWeight.w700,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
               ],
@@ -748,214 +785,212 @@ Widget build(BuildContext context) {
   // APPLIANCE TILE
   // ============================================================
 
-  
-Widget _applianceTile(
-  IrAppliance appliance, {
-  required bool isDeviceOnline,
-  required bool isDeviceLoading,
-  required Color card,
-  required Color field,
-  required Color text,
-  required Color muted,
-  required Color accent,
-  required Color border,
-}) {
-  final selected =
-      _selectedAppliance?.id == appliance.id;
+  Widget _applianceTile(
+    IrAppliance appliance, {
+    required bool isDeviceOnline,
+    required bool isDeviceLoading,
+    required Color card,
+    required Color field,
+    required Color text,
+    required Color muted,
+    required Color accent,
+    required Color border,
+  }) {
+    final selected = _selectedAppliance?.id == appliance.id;
 
-  return Container(
-    margin: const EdgeInsets.only(bottom: 10),
-    decoration: BoxDecoration(
-      color: selected
-          ? accent.withValues(alpha: 0.06)
-          : card,
-      borderRadius: BorderRadius.circular(18),
-      border: Border.all(
-        color: selected
-            ? accent.withValues(alpha: 0.35)
-            : border,
-        width: selected ? 1.3 : 1,
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      decoration: BoxDecoration(
+        color: selected ? accent.withValues(alpha: 0.06) : card,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: selected ? accent.withValues(alpha: 0.35) : border,
+          width: selected ? 1.3 : 1,
+        ),
       ),
-    ),
-    child: Column(
-      children: [
-        // ==========================================
-        // APPLIANCE HEADER
-        // ==========================================
+      child: Column(
+        children: [
+          // ==========================================
+          // APPLIANCE HEADER
+          // ==========================================
 
-        Material(
-          color: Colors.transparent,
-          borderRadius: BorderRadius.circular(18),
-          child: InkWell(
+          Material(
+            color: Colors.transparent,
             borderRadius: BorderRadius.circular(18),
-            onTap: () {
-              setState(() {
-                if (selected) {
-                  _selectedAppliance = null;
-                  _selectedButton = null;
-                  _statusText = 'Ready';
-                } else {
-                  _selectedAppliance = appliance;
-                  _selectedButton = null;
-                  _statusText =
-                      '${appliance.name} selected.';
-                }
+            child: InkWell(
+              borderRadius: BorderRadius.circular(18),
+              onTap: () {
+                setState(() {
+                  if (selected) {
+                    _selectedAppliance = null;
+                    _selectedButton = null;
+                    _statusText = 'Ready';
+                  } else {
+                    _selectedAppliance = appliance;
+                    _selectedButton = null;
+                    _statusText = '${appliance.name} selected.';
+                  }
 
-                _statusSuccess = false;
-              });
-            },
-            child: Padding(
-              padding: const EdgeInsets.all(15),
-              child: Row(
-                children: [
-                  Container(
-                    width: 43,
-                    height: 43,
-                    decoration: BoxDecoration(
-                      color: accent.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(12),
+                  _statusSuccess = false;
+                });
+              },
+              child: Padding(
+                padding: const EdgeInsets.all(15),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 43,
+                      height: 43,
+                      decoration: BoxDecoration(
+                        color: accent.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Icon(
+                        Icons.tv_rounded,
+                        color: accent,
+                        size: 21,
+                      ),
                     ),
-                    child: Icon(
-                      Icons.tv_rounded,
-                      color: accent,
-                      size: 21,
+
+                    const SizedBox(width: 12),
+
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            appliance.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: text,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+
+                          const SizedBox(height: 4),
+
+                          Text(
+                            '${appliance.type} • '
+                            '${appliance.buttons.length} button'
+                            '${appliance.buttons.length == 1 ? '' : 's'}',
+                            style: TextStyle(
+                              color: muted,
+                              fontSize: 10,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    Icon(
+                      selected
+                          ? Icons.keyboard_arrow_up_rounded
+                          : Icons.keyboard_arrow_down_rounded,
+                      color: selected ? accent : muted,
+                      size: 23,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+
+          // ==========================================
+          // EXPANDED APPLIANCE CONTENT
+          // ==========================================
+
+          if (selected) ...[
+            Divider(
+              height: 1,
+              color: border,
+            ),
+
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                14,
+                13,
+                14,
+                5,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'SAVED BUTTONS',
+                    style: TextStyle(
+                      color: muted,
+                      fontSize: 9,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 1,
                     ),
                   ),
 
-                  const SizedBox(width: 12),
+                  const SizedBox(height: 12),
 
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          appliance.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: text,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                          ),
+                  if (appliance.buttons.isEmpty)
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: field,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Text(
+                        'No saved IR buttons are available for this device.',
+                        style: TextStyle(
+                          color: muted,
+                          fontSize: 10,
                         ),
+                      ),
+                    ),
 
-                        const SizedBox(height: 4),
+                  // ==================================
+                  // DEVICE STATUS + BUTTONS
+                  // ==================================
 
-                        Text(
-                          '${appliance.type} • '
-                          '${appliance.buttons.length} button'
-                          '${appliance.buttons.length == 1 ? '' : 's'}',
-                          style: TextStyle(
-                            color: muted,
-                            fontSize: 10,
+                  if (appliance.buttons.isNotEmpty)
+                    Column(
+                      children: [
+                        if (!_isCheckingPairing && !_isDevicePaired)
+                          _unpairedWarning(text),
+
+                        if (_isCheckingPairing || isDeviceLoading)
+                          _checkingDevice(text, muted),
+
+                        if (!_isCheckingPairing &&
+                            _isDevicePaired &&
+                            !isDeviceLoading &&
+                            !isDeviceOnline)
+                          _offlineWarning(text),
+
+                        const SizedBox(height: 8),
+
+                        ...appliance.buttons.map(
+                          (button) => _irButtonTile(
+                            context,
+                            appliance,
+                            button,
+                            isDeviceOnline: isDeviceOnline,
+                            isDeviceLoading: isDeviceLoading,
+                            field: field,
+                            text: text,
+                            muted: muted,
+                            accent: accent,
+                            border: border,
                           ),
                         ),
                       ],
                     ),
-                  ),
-
-                  Icon(
-                    selected
-                        ? Icons.keyboard_arrow_up_rounded
-                        : Icons.keyboard_arrow_down_rounded,
-                    color: selected ? accent : muted,
-                    size: 23,
-                  ),
                 ],
               ),
             ),
-          ),
-        ),
-
-        // ==========================================
-        // EXPANDED APPLIANCE CONTENT
-        // ==========================================
-
-        if (selected) ...[
-          Divider(
-            height: 1,
-            color: border,
-          ),
-
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              14,
-              13,
-              14,
-              5,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'SAVED BUTTONS',
-                  style: TextStyle(
-                    color: muted,
-                    fontSize: 9,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 1,
-                  ),
-                ),
-
-                const SizedBox(height: 12),
-
-                if (appliance.buttons.isEmpty)
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: field,
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: Text(
-                      'No saved IR buttons are available for this device.',
-                      style: TextStyle(
-                        color: muted,
-                        fontSize: 10,
-                      ),
-                    ),
-                  ),
-
-                // ==================================
-                // DEVICE STATUS + BUTTONS
-                // ==================================
-
-           if (appliance.buttons.isNotEmpty)
-  Column(
-    children: [
-      if (isDeviceLoading)
-        _checkingDevice(text, muted),
-
-      if (!isDeviceLoading && !isDeviceOnline)
-        _offlineWarning(text),
-
-      const SizedBox(height: 8),
-
-      ...appliance.buttons.map(
-        (button) => _irButtonTile(
-          context,
-          appliance,
-          button,
-          isDeviceOnline: isDeviceOnline,
-          isDeviceLoading: isDeviceLoading,
-          field: field,
-          text: text,
-          muted: muted,
-          accent: accent,
-          border: border,
-        ),
-      ),
-    ],
-  ),
-              ],
-            ),
-          ),
+          ],
         ],
-      ],
-    ),
-  );
-}
-
+      ),
+    );
+  }
 
   // ============================================================
   // SELECTED APPLIANCE SECTION
@@ -970,30 +1005,21 @@ Widget _applianceTile(
     required Color accent,
     required Color border,
   }) {
-    final appliance =
-        _selectedAppliance!;
+    final appliance = _selectedAppliance!;
 
     return Container(
-      padding:
-          const EdgeInsets.all(17),
-
+      padding: const EdgeInsets.all(17),
       decoration: BoxDecoration(
         color: card,
-
-        borderRadius:
-            BorderRadius.circular(19),
-
+        borderRadius: BorderRadius.circular(19),
         border: Border.all(
           color: accent.withValues(
             alpha: 0.20,
           ),
         ),
       ),
-
       child: Column(
-        crossAxisAlignment:
-            CrossAxisAlignment.start,
-
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // ------------------------------------------------------
           // HEADER
@@ -1015,8 +1041,7 @@ Widget _applianceTile(
                   style: TextStyle(
                     color: text,
                     fontSize: 14,
-                    fontWeight:
-                        FontWeight.w800,
+                    fontWeight: FontWeight.w800,
                   ),
                 ),
               ),
@@ -1024,18 +1049,15 @@ Widget _applianceTile(
               IconButton(
                 onPressed: () {
                   setState(() {
-                    _selectedAppliance =
-                        null;
+                    _selectedAppliance = null;
 
-                    _selectedButton =
-                        null;
+                    _selectedButton = null;
 
                     _statusText = 'Ready';
 
                     _statusSuccess = false;
                   });
                 },
-
                 icon: Icon(
                   Icons.close_rounded,
                   color: muted,
@@ -1065,16 +1087,11 @@ Widget _applianceTile(
           if (appliance.buttons.isEmpty)
             Container(
               width: double.infinity,
-
-              padding:
-                  const EdgeInsets.all(14),
-
+              padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
                 color: field,
-                borderRadius:
-                    BorderRadius.circular(14),
+                borderRadius: BorderRadius.circular(14),
               ),
-
               child: Text(
                 'No saved IR buttons are available for this device.',
                 style: TextStyle(
@@ -1089,47 +1106,48 @@ Widget _applianceTile(
           // ------------------------------------------------------
 
           if (appliance.buttons.isNotEmpty)
-  StreamBuilder<DatabaseEvent>(
-    stream: _deviceStatusStream,
-    builder: (context, deviceSnapshot) {
-      final deviceStatus =
-          _getDeviceStatus(deviceSnapshot);
+            StreamBuilder<DatabaseEvent>(
+              stream: _deviceStatusStream,
+              builder: (
+                context,
+                deviceSnapshot,
+              ) {
+                final deviceStatus = _getDeviceStatus(deviceSnapshot);
 
-      return Column(
-        children: [
-          if (deviceStatus.isLoading)
-            _checkingDevice(text, muted),
+                return Column(
+                  children: [
+                    if (!_isCheckingPairing && !_isDevicePaired)
+                      _unpairedWarning(text),
 
-          if (!deviceStatus.isLoading &&
-              !deviceStatus.isOnline)
-            _offlineWarning(text),
+                    if (_isCheckingPairing || deviceStatus.isLoading)
+                      _checkingDevice(text, muted),
 
-          const SizedBox(height: 8),
+                    if (!_isCheckingPairing &&
+                        _isDevicePaired &&
+                        !deviceStatus.isLoading &&
+                        !deviceStatus.isOnline)
+                      _offlineWarning(text),
 
-          ...appliance.buttons.map(
-            (button) => _irButtonTile(
-              context,
-              appliance,
-              button,
-              isDeviceOnline: deviceStatus.isOnline,
-              isDeviceLoading: deviceStatus.isLoading,
-              field: field,
-              text: text,
-              muted: muted,
-              accent: accent,
-              border: border,
+                    const SizedBox(height: 8),
+
+                    ...appliance.buttons.map(
+                      (button) => _irButtonTile(
+                        context,
+                        appliance,
+                        button,
+                        isDeviceOnline: deviceStatus.isOnline,
+                        isDeviceLoading: deviceStatus.isLoading,
+                        field: field,
+                        text: text,
+                        muted: muted,
+                        accent: accent,
+                        border: border,
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
-          ),
-        ],
-      );
-    },
-  ),
-
-          // ------------------------------------------------------
-          // SELECTED BUTTON DETAILS
-          // ------------------------------------------------------
-
-          
         ],
       ),
     );
@@ -1139,234 +1157,173 @@ Widget _applianceTile(
   // IR BUTTON TILE
   // ============================================================
 
-Widget _irButtonTile(
-  BuildContext context,
-  IrAppliance appliance,
-  IrButton button, {
-  required bool isDeviceOnline,
-  required bool isDeviceLoading,
-  required Color field,
-  required Color text,
-  required Color muted,
-  required Color accent,
-  required Color border,
-}) {
-  final selected = _selectedButton?.id == button.id;
+  Widget _irButtonTile(
+    BuildContext context,
+    IrAppliance appliance,
+    IrButton button, {
+    required bool isDeviceOnline,
+    required bool isDeviceLoading,
+    required Color field,
+    required Color text,
+    required Color muted,
+    required Color accent,
+    required Color border,
+  }) {
+    final selected = _selectedButton?.id == button.id;
 
-  return Container(
-    margin: const EdgeInsets.only(bottom: 9),
-    decoration: BoxDecoration(
-      color: field,
-      borderRadius: BorderRadius.circular(14),
-      border: Border.all(
-        color: selected
-            ? accent.withValues(alpha: 0.35)
-            : border,
+    return Container(
+      margin: const EdgeInsets.only(bottom: 9),
+      decoration: BoxDecoration(
+        color: field,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: selected ? accent.withValues(alpha: 0.35) : border,
+        ),
       ),
-    ),
-    child: Column(
-      children: [
-        // BUTTON ROW
-        Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: 11,
-            vertical: 9,
-          ),
-          child: Row(
-            children: [
-              Icon(
-                Icons.smart_button_rounded,
-                color: accent,
-                size: 21,
-              ),
-              const SizedBox(width: 10),
+      child: Column(
+        children: [
+          // BUTTON ROW
+          Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: 11,
+              vertical: 9,
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.smart_button_rounded,
+                  color: accent,
+                  size: 21,
+                ),
+                const SizedBox(width: 10),
 
-              Expanded(
-                child: InkWell(
-                  onTap: () {
+                Expanded(
+                  child: InkWell(
+                    onTap: () {
+                      setState(() {
+                        _selectedButton = selected ? null : button;
+
+                        _statusText =
+                            selected ? 'Ready' : '${button.name} selected.';
+
+                        _statusSuccess = false;
+                      });
+                    },
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          button.name,
+                          style: TextStyle(
+                            color: text,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          button.protocol.isEmpty ? 'IR signal' : button.protocol,
+                          style: TextStyle(
+                            color: muted,
+                            fontSize: 9,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () {
                     setState(() {
-                      _selectedButton =
-                          selected ? null : button;
+                      _selectedButton = selected ? null : button;
 
-                      _statusText = selected
-                          ? 'Ready'
-                          : '${button.name} selected.';
+                      _statusText =
+                          selected ? 'Ready' : '${button.name} selected.';
 
                       _statusSuccess = false;
                     });
                   },
-                  child: Column(
-                    crossAxisAlignment:
-                        CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        button.name,
-                        style: TextStyle(
-                          color: text,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        button.protocol.isEmpty
-                            ? 'IR signal'
-                            : button.protocol,
-                        style: TextStyle(
-                          color: muted,
-                          fontSize: 9,
-                        ),
-                      ),
-                    ],
+                  icon: Icon(
+                    selected
+                        ? Icons.keyboard_arrow_up_rounded
+                        : Icons.keyboard_arrow_down_rounded,
+                    color: muted,
                   ),
                 ),
-              ),
 
-              IconButton(
-                visualDensity: VisualDensity.compact,
-                onPressed: () {
-                  setState(() {
-                    _selectedButton =
-                        selected ? null : button;
-
-                    _statusText = selected
-                        ? 'Ready'
-                        : '${button.name} selected.';
-
-                    _statusSuccess = false;
-                  });
-                },
-                icon: Icon(
-                  selected
-                      ? Icons.keyboard_arrow_up_rounded
-                      : Icons.keyboard_arrow_down_rounded,
-                  color: muted,
+                SizedBox(
+                  height: 35,
+                  child: FilledButton.icon(
+                    onPressed: (_isSending ||
+                            _isCheckingPairing ||
+                            !_isDevicePaired ||
+                            isDeviceLoading ||
+                            !isDeviceOnline)
+                        ? null
+                        : () => _replaySelectedButton(
+                              context,
+                              applianceOverride: appliance,
+                              buttonOverride: button,
+                            ),
+                    icon: Icon(
+                      (_isCheckingPairing || isDeviceLoading)
+                          ? Icons.hourglass_empty_rounded
+                          : Icons.play_arrow_rounded,
+                      size: 17,
+                    ),
+                    label: Text(
+                      (_isCheckingPairing || isDeviceLoading)
+                          ? 'Checking'
+                          : !_isDevicePaired
+                              ? 'Unpaired'
+                              : !isDeviceOnline
+                                  ? 'Offline'
+                                  : _isSending
+                                      ? 'Sending'
+                                      : 'Replay',
+                      style: const TextStyle(fontSize: 10),
+                    ),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: accent,
+                      foregroundColor:
+                          Theme.of(context).brightness == Brightness.dark
+                              ? Colors.black
+                              : Colors.white,
+                      disabledBackgroundColor:
+                          Colors.grey.withValues(alpha: 0.18),
+                      disabledForegroundColor: muted,
+                      padding: const EdgeInsets.symmetric(horizontal: 9),
+                      elevation: 0,
+                    ),
+                  ),
                 ),
-              ),
-
-              SizedBox(
-  height: 35,
-  child: FilledButton.icon(
-    onPressed: (_isSending ||
-            isDeviceLoading ||
-            !isDeviceOnline)
-        ? null
-        : () => _replaySelectedButton(
-              context,
-              applianceOverride: appliance,
-              buttonOverride: button,
-            ),
-    icon: Icon(
-      isDeviceLoading
-          ? Icons.hourglass_empty_rounded
-          : Icons.play_arrow_rounded,
-      size: 17,
-    ),
-    label: Text(
-      isDeviceLoading
-          ? 'Checking'
-          : !isDeviceOnline
-              ? 'Offline'
-              : _isSending
-                  ? 'Sending'
-                  : 'Replay',
-      style: const TextStyle(fontSize: 10),
-    ),
-    style: FilledButton.styleFrom(
-      backgroundColor: accent,
-      foregroundColor:
-          Theme.of(context).brightness == Brightness.dark
-              ? Colors.black
-              : Colors.white,
-      disabledBackgroundColor:
-          Colors.grey.withValues(alpha: 0.18),
-      disabledForegroundColor: muted,
-      padding: const EdgeInsets.symmetric(horizontal: 9),
-      elevation: 0,
-    ),
-  ),
-),
-            ],
-          ),
-        ),
-
-        // EXPANDED BUTTON INFORMATION
-        if (selected) ...[
-          Divider(
-            height: 1,
-            color: border,
-          ),
-
-          Padding(
-            padding: const EdgeInsets.all(13),
-            child: Column(
-              children: [
-                _infoRow(
-                  'Protocol',
-                  button.protocol.isEmpty
-                      ? 'IR'
-                      : button.protocol,
-                  text,
-                  muted,
-                ),
-
-                if (widget.isStudentResearcher) ...[
-                  _infoRow(
-                    'Button ID',
-                    button.id,
-                    text,
-                    muted,
-                  ),
-                  _infoRow(
-                    'Capture ID',
-                    button.captureId,
-                    text,
-                    muted,
-                  ),
-                  _infoRow(
-                    'Capture Type',
-                    button.captureType,
-                    text,
-                    muted,
-                  ),
-                  if (button.protocolId.isNotEmpty)
-                    _infoRow(
-                      'Protocol ID',
-                      button.protocolId,
-                      text,
-                      muted,
-                    ),
-                  if (button.bits.isNotEmpty)
-                    _infoRow(
-                      'Bits',
-                      button.bits,
-                      text,
-                      muted,
-                    ),
-                  if (button.value.isNotEmpty)
-                    _infoRow(
-                      'Value',
-                      button.value,
-                      text,
-                      muted,
-                    ),
-                  if (button.capturedAt.isNotEmpty)
-                    _infoRow(
-                      'Captured At',
-                      button.capturedAt,
-                      text,
-                      muted,
-                    ),
-                ],
               ],
             ),
           ),
-        ],
-      ],
-    ),
-  );
-}
 
+          // EXPANDED BUTTON INFORMATION
+          if (selected) ...[
+            Divider(
+              height: 1,
+              color: border,
+            ),
+
+            Padding(
+              padding: const EdgeInsets.all(13),
+              child: Column(
+                children: [
+                 ..._importantButtonInfoRows(button, text, muted),
+                  
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 
   // ============================================================
   // SELECTED BUTTON SECTION
@@ -1380,30 +1337,21 @@ Widget _irButtonTile(
     required Color accent,
     required Color border,
   }) {
-    final button =
-        _selectedButton!;
+    final button = _selectedButton!;
 
     return Container(
-      padding:
-          const EdgeInsets.all(14),
-
+      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: field,
-
-        borderRadius:
-            BorderRadius.circular(15),
-
+        borderRadius: BorderRadius.circular(15),
         border: Border.all(
           color: accent.withValues(
             alpha: 0.20,
           ),
         ),
       ),
-
       child: Column(
-        crossAxisAlignment:
-            CrossAxisAlignment.start,
-
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
@@ -1421,8 +1369,7 @@ Widget _irButtonTile(
                   style: TextStyle(
                     color: text,
                     fontSize: 13,
-                    fontWeight:
-                        FontWeight.w800,
+                    fontWeight: FontWeight.w800,
                   ),
                 ),
               ),
@@ -1431,61 +1378,7 @@ Widget _irButtonTile(
 
           const SizedBox(height: 12),
 
-          _infoRow(
-            'Protocol',
-            button.protocol.isEmpty
-                ? 'IR'
-                : button.protocol,
-            text,
-            muted,
-          ),
-
-          if (widget.isStudentResearcher) ...[
-            _infoRow(
-              'Button ID',
-              button.id,
-              text,
-              muted,
-            ),
-
-            _infoRow(
-              'Capture ID',
-              button.captureId,
-              text,
-              muted,
-            ),
-
-            _infoRow(
-              'Capture Type',
-              button.captureType,
-              text,
-              muted,
-            ),
-
-            if (button.protocolId.isNotEmpty)
-              _infoRow(
-                'Protocol ID',
-                button.protocolId,
-                text,
-                muted,
-              ),
-
-            if (button.bits.isNotEmpty)
-              _infoRow(
-                'Bits',
-                button.bits,
-                text,
-                muted,
-              ),
-
-            if (button.value.isNotEmpty)
-              _infoRow(
-                'Value',
-                button.value,
-                text,
-                muted,
-              ),
-          ],
+         ..._importantButtonInfoRows(button, text, muted),
 
           const SizedBox(height: 13),
 
@@ -1495,25 +1388,28 @@ Widget _irButtonTile(
 
           StreamBuilder<DatabaseEvent>(
             stream: _deviceStatusStream,
-
             builder: (
               context,
               deviceSnapshot,
             ) {
-              final status =
-                  _getDeviceStatus(
+              final status = _getDeviceStatus(
                 deviceSnapshot,
               );
 
               return Column(
                 children: [
-                  if (status.isLoading)
+                  if (!_isCheckingPairing && !_isDevicePaired)
+                    _unpairedWarning(text),
+
+                  if (_isCheckingPairing || status.isLoading)
                     _checkingDevice(
                       text,
                       muted,
                     ),
 
-                  if (!status.isLoading &&
+                  if (!_isCheckingPairing &&
+                      _isDevicePaired &&
+                      !status.isLoading &&
                       !status.isOnline)
                     _offlineWarning(
                       text,
@@ -1524,75 +1420,55 @@ Widget _irButtonTile(
                   SizedBox(
                     width: double.infinity,
                     height: 48,
-
-                    child:
-                        ElevatedButton.icon(
-                      onPressed:
-                          (_isSending ||
-                                  status.isLoading ||
-                                  !status.isOnline)
-                              ? null
-                              : () =>
-                                  _replaySelectedButton(
-                                    context,
-                                  ),
-
+                    child: ElevatedButton.icon(
+                      onPressed: (_isSending ||
+                              _isCheckingPairing ||
+                              !_isDevicePaired ||
+                              status.isLoading ||
+                              !status.isOnline)
+                          ? null
+                          : () => _replaySelectedButton(
+                                context,
+                              ),
                       icon: _isSending
                           ? const SizedBox(
                               width: 17,
                               height: 17,
-                              child:
-                                  CircularProgressIndicator(
+                              child: CircularProgressIndicator(
                                 strokeWidth: 2,
                               ),
                             )
                           : const Icon(
-                              Icons
-                                  .play_arrow_rounded,
+                              Icons.play_arrow_rounded,
                             ),
-
                       label: Text(
                         _isSending
                             ? 'Replaying...'
-                            : status.isLoading
+                            : (_isCheckingPairing || status.isLoading)
                                 ? 'Checking Device...'
-                                : status.isOnline
-                                    ? 'Replay ${button.name}'
-                                    : 'Device Offline',
+                                : !_isDevicePaired
+                                    ? 'Device Unpaired'
+                                    : status.isOnline
+                                        ? 'Replay ${button.name}'
+                                        : 'Device Offline',
                       ),
-
-                      style:
-                          ElevatedButton
-                              .styleFrom(
-                        backgroundColor:
-                            accent,
-
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: accent,
                         foregroundColor:
-                            Theme.of(
-                                      context,
-                                    ).brightness ==
-                                    Brightness.dark
+                            Theme.of(context).brightness == Brightness.dark
                                 ? Colors.black
                                 : Colors.white,
-
-                        disabledBackgroundColor:
-                            status.isOnline
-                                ? accent.withValues(
-                                    alpha: 0.45,
-                                  )
-                                : muted.withValues(
-                                    alpha: 0.16,
-                                  ),
-
-                        disabledForegroundColor:
-                            muted,
-
+                        disabledBackgroundColor: status.isOnline
+                            ? accent.withValues(
+                                alpha: 0.45,
+                              )
+                            : muted.withValues(
+                                alpha: 0.16,
+                              ),
+                        disabledForegroundColor: muted,
                         elevation: 0,
-
-                        shape:
-                            RoundedRectangleBorder(
-                          borderRadius:
-                              BorderRadius.circular(
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(
                             14,
                           ),
                         ),
@@ -1611,188 +1487,120 @@ Widget _irButtonTile(
   // ============================================================
   // REPLAY IR BUTTON
   // ============================================================
-
 Future<void> _replaySelectedButton(
   BuildContext context, {
   IrAppliance? applianceOverride,
   IrButton? buttonOverride,
 }) async {
-  final button = buttonOverride ?? _selectedButton;
+  final pairedDeviceId = await DevicePairingGuard.ensurePaired(
+    context,
+    actionLabel: 'replay IR buttons',
+  );
+  if (pairedDeviceId == null || !mounted) return;
 
+  final button = buttonOverride ?? _selectedButton;
   final appliance = applianceOverride ?? _selectedAppliance;
 
-    if (button == null ||
-        appliance == null) {
-      return;
-    }
+  if (button == null || appliance == null || _isSending) {
+    return;
+  }
 
-    if (_isSending) {
+  final commandRef = _irCommandRef;
+  if (commandRef == null) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('User is not authenticated.')),
+    );
+    return;
+  }
+
+  final messenger = ScaffoldMessenger.of(context);
+  final requestId = 'ir_${DateTime.now().millisecondsSinceEpoch}';
+
+  _commandTimeout?.cancel();
+  setState(() {
+    _isSending = true;
+    _activeRequestId = requestId;
+    _statusText = 'Sending ${button.name} IR command...';
+    _statusSuccess = false;
+  });
+
+  _commandTimeout = Timer(
+    const Duration(seconds: 12),
+    () {
+      if (!mounted || _activeRequestId != requestId) {
+        return;
+      }
+
+      setState(() {
+        _isSending = false;
+        _statusSuccess = false;
+        _statusText = 'CyberPulse did not return an IR replay result.';
+        _activeRequestId = null;
+      });
+    },
+  );
+
+  try {
+    final uid = _auth.currentUser?.uid;
+    await DeviceUserService.setActiveUser();
+
+    await commandRef.set({
+      'requested': true,
+      'requestId': requestId,
+      if (uid != null) 'uid': uid,
+      'action': 'replay',
+      'applianceId': appliance.id,
+      'applianceName': appliance.name,
+      'buttonId': button.id,
+      'buttonName': button.name,
+      'captureId': button.captureId,
+      'protocol': button.protocol,
+      'protocolId': button.protocolId,
+      'bits': button.bits,
+      'value': button.value,
+      'module': 'IR',
+      'source': 'Flutter',
+      'timestamp': ServerValue.timestamp,
+    });
+
+    if (!mounted || _activeRequestId != requestId) {
       return;
     }
 
     setState(() {
-      _isSending = true;
-
-      _statusText =
-          'Sending ${button.name} IR command...';
-
+      _statusText = '${button.name} replay command sent to CyberPulse.';
       _statusSuccess = false;
     });
 
-    final requestId =
-        'ir_${DateTime.now().millisecondsSinceEpoch}';
-
-    _activeRequestId =
-        requestId;
-
-    try {
-      // ========================================================
-      // SEND REPLAY COMMAND
-      // ========================================================
-      //
-      // Firebase:
-      //
-      // /ir/esp32_CP_DEVICE/command
-      //
-      // ESP32 will use:
-      //
-      // applianceId
-      // buttonId
-      //
-      // to load:
-      //
-      // /ir/esp32_CP_DEVICE/appliances/
-      //     {applianceId}/buttons/{buttonId}
-      //
-      // ========================================================
-
-      await _irCommandRef.set({
-        'requested': true,
-
-        'requestId':
-            requestId,
-
-        'command':
-            'replay',
-
-        'action':
-            'replay',
-
-        // IMPORTANT:
-        // These IDs come directly from Firebase child keys.
-        'applianceId':
-            appliance.id,
-
-        'applianceName':
-            appliance.name,
-
-        'buttonId':
-            button.id,
-
-        'buttonName':
-            button.name,
-
-        'captureId':
-            button.captureId,
-
-        'protocol':
-            button.protocol,
-
-        'protocolId':
-            button.protocolId,
-
-        'bits':
-            button.bits,
-
-        'value':
-            button.value,
-
-        'module':
-            'IR',
-
-        'source':
-            'Flutter',
-
-        'timestamp':
-            ServerValue.timestamp,
-      });
-
-      if (!mounted) {
-        return;
-      }
-
-      setState(() {
-        _statusText =
-            '${button.name} replay command sent to CyberPulse.';
-
-        _statusSuccess = false;
-      });
-
-      ScaffoldMessenger.of(context)
-          .showSnackBar(
-        SnackBar(
-          content: Text(
-            '${button.name} replay command sent. Waiting for CyberPulse...',
-          ),
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          '${button.name} replay command sent. Waiting for CyberPulse...',
         ),
-      );
-
-      // ========================================================
-      // WAIT FOR ESP32 RESULT
-      // ========================================================
-
-      _commandTimeout?.cancel();
-
-      _commandTimeout = Timer(
-        const Duration(seconds: 12),
-        () {
-          if (!mounted ||
-              _activeRequestId !=
-                  requestId) {
-            return;
-          }
-
-          setState(() {
-            _isSending = false;
-
-            _statusSuccess = false;
-
-            _statusText =
-                'CyberPulse did not return an IR replay result.';
-          });
-
-          _activeRequestId = null;
-        },
-      );
-    } catch (e) {
-      if (!mounted) {
-        return;
-      }
-
-      _commandTimeout?.cancel();
-
-      _activeRequestId = null;
-
-      setState(() {
-        _isSending = false;
-
-        _statusText =
-            'Failed to send IR replay command.';
-
-        _statusSuccess = false;
-      });
-
-      ScaffoldMessenger.of(context)
-          .showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Could not send the IR replay command.',
-          ),
-        ),
-      );
+      ),
+    );
+  } catch (_) {
+    _commandTimeout?.cancel();
+    if (!mounted) {
+      return;
     }
-  }
 
+    setState(() {
+      _isSending = false;
+      _statusText = 'Failed to send IR replay command.';
+      _statusSuccess = false;
+      if (_activeRequestId == requestId) {
+        _activeRequestId = null;
+      }
+    });
+
+    messenger.showSnackBar(
+      const SnackBar(
+        content: Text('Could not send the IR replay command.'),
+      ),
+    );
+  }
+}
   // ============================================================
   // INFO ROW
   // ============================================================
@@ -1804,19 +1612,14 @@ Future<void> _replaySelectedButton(
     Color muted,
   ) {
     return Padding(
-      padding:
-          const EdgeInsets.only(
+      padding: const EdgeInsets.only(
         bottom: 7,
       ),
-
       child: Row(
-        crossAxisAlignment:
-            CrossAxisAlignment.start,
-
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SizedBox(
             width: 90,
-
             child: Text(
               label,
               style: TextStyle(
@@ -1828,15 +1631,11 @@ Future<void> _replaySelectedButton(
 
           Expanded(
             child: Text(
-              value.isEmpty
-                  ? '-'
-                  : value,
-
+              value.isEmpty ? '-' : value,
               style: TextStyle(
                 color: text,
                 fontSize: 10,
-                fontWeight:
-                    FontWeight.w600,
+                fontWeight: FontWeight.w600,
               ),
             ),
           ),
@@ -1855,25 +1654,19 @@ Future<void> _replaySelectedButton(
   ) {
     return Container(
       width: double.infinity,
-
-      padding:
-          const EdgeInsets.all(11),
-
+      padding: const EdgeInsets.all(11),
       decoration: BoxDecoration(
         color: Colors.orange.withValues(
           alpha: 0.08,
         ),
-        borderRadius:
-            BorderRadius.circular(13),
+        borderRadius: BorderRadius.circular(13),
       ),
-
       child: Row(
         children: [
           const SizedBox(
             width: 15,
             height: 15,
-            child:
-                CircularProgressIndicator(
+            child: CircularProgressIndicator(
               strokeWidth: 2,
               color: Colors.orange,
             ),
@@ -1894,6 +1687,53 @@ Future<void> _replaySelectedButton(
   }
 
   // ============================================================
+  // UNPAIRED WARNING
+  // ============================================================
+
+  Widget _unpairedWarning(
+    Color text,
+  ) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(11),
+      decoration: BoxDecoration(
+        color: Colors.red.withValues(
+          alpha: 0.07,
+        ),
+        borderRadius: BorderRadius.circular(13),
+        border: Border.all(
+          color: Colors.red.withValues(
+            alpha: 0.15,
+          ),
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(
+            Icons.link_off_rounded,
+            color: Colors.red,
+            size: 18,
+          ),
+
+          const SizedBox(width: 9),
+
+          Expanded(
+            child: Text(
+              'CyberPulse ESP32 is not paired. Pair your device before replaying an IR button.',
+              style: TextStyle(
+                color: text,
+                fontSize: 10,
+                height: 1.45,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ============================================================
   // OFFLINE WARNING
   // ============================================================
 
@@ -1902,27 +1742,20 @@ Future<void> _replaySelectedButton(
   ) {
     return Container(
       width: double.infinity,
-
-      padding:
-          const EdgeInsets.all(11),
-
+      padding: const EdgeInsets.all(11),
       decoration: BoxDecoration(
         color: Colors.red.withValues(
           alpha: 0.07,
         ),
-        borderRadius:
-            BorderRadius.circular(13),
+        borderRadius: BorderRadius.circular(13),
         border: Border.all(
           color: Colors.red.withValues(
             alpha: 0.15,
           ),
         ),
       ),
-
       child: Row(
-        crossAxisAlignment:
-            CrossAxisAlignment.start,
-
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Icon(
             Icons.wifi_off_rounded,
@@ -1959,16 +1792,10 @@ Future<void> _replaySelectedButton(
   }) {
     return Container(
       width: double.infinity,
-
-      padding:
-          const EdgeInsets.all(15),
-
+      padding: const EdgeInsets.all(15),
       decoration: BoxDecoration(
         color: card,
-
-        borderRadius:
-            BorderRadius.circular(17),
-
+        borderRadius: BorderRadius.circular(17),
         border: Border.all(
           color: _statusSuccess
               ? Colors.green.withValues(
@@ -1977,22 +1804,14 @@ Future<void> _replaySelectedButton(
               : border,
         ),
       ),
-
       child: Row(
-        crossAxisAlignment:
-            CrossAxisAlignment.start,
-
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Icon(
             _statusSuccess
-                ? Icons
-                    .check_circle_outline_rounded
+                ? Icons.check_circle_outline_rounded
                 : Icons.info_outline_rounded,
-
-            color: _statusSuccess
-                ? Colors.green
-                : muted,
-
+            color: _statusSuccess ? Colors.green : muted,
             size: 20,
           ),
 
@@ -2000,17 +1819,14 @@ Future<void> _replaySelectedButton(
 
           Expanded(
             child: Column(
-              crossAxisAlignment:
-                  CrossAxisAlignment.start,
-
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   'Command Status',
                   style: TextStyle(
                     color: text,
                     fontSize: 11,
-                    fontWeight:
-                        FontWeight.w700,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
 
@@ -2043,19 +1859,14 @@ Future<void> _replaySelectedButton(
   }) {
     return Container(
       width: double.infinity,
-
-      padding:
-          const EdgeInsets.symmetric(
+      padding: const EdgeInsets.symmetric(
         horizontal: 22,
         vertical: 28,
       ),
-
       decoration: BoxDecoration(
         color: card,
-        borderRadius:
-            BorderRadius.circular(19),
+        borderRadius: BorderRadius.circular(19),
       ),
-
       child: Column(
         children: [
           Icon(
@@ -2071,8 +1882,7 @@ Future<void> _replaySelectedButton(
             style: TextStyle(
               color: text,
               fontSize: 14,
-              fontWeight:
-                  FontWeight.w700,
+              fontWeight: FontWeight.w700,
             ),
           ),
 
@@ -2081,7 +1891,6 @@ Future<void> _replaySelectedButton(
           Text(
             'Capture and save an IR button before using it from Control Center.',
             textAlign: TextAlign.center,
-
             style: TextStyle(
               color: muted,
               fontSize: 10,
@@ -2103,26 +1912,18 @@ Future<void> _replaySelectedButton(
     required Color accent,
   }) {
     return Container(
-      padding:
-          const EdgeInsets.all(15),
-
+      padding: const EdgeInsets.all(15),
       decoration: BoxDecoration(
         color: field,
-
-        borderRadius:
-            BorderRadius.circular(17),
-
+        borderRadius: BorderRadius.circular(17),
         border: Border.all(
           color: accent.withValues(
             alpha: 0.08,
           ),
         ),
       ),
-
       child: Row(
-        crossAxisAlignment:
-            CrossAxisAlignment.start,
-
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Icon(
             Icons.shield_outlined,
@@ -2206,65 +2007,19 @@ class IrButton {
     Map<dynamic, dynamic> data,
   ) {
     return IrButton(
-      // IMPORTANT:
-      // Firebase child key is the REAL button ID.
-      //
-      // Example:
-      //
-      // buttons
-      //   power_1791215048733
-      //
-      // Therefore:
-      //
-      // id = power_1791215048733
-      //
       id: key,
-
-      // IMPORTANT:
-      // Display the actual button name.
-      //
-      // New firmware saves:
-      //   name = "Power"
-      //   buttonName = "Power"
-      //
-      // Older saved records may only have buttonName.
-      //
-      // If neither exists, use the Firebase key instead
-      // of the generic "IR Button".
-      name:
-          data['name']?.toString() ??
+      name: data['name']?.toString() ??
           data['buttonName']?.toString() ??
           key,
-
-      captureId:
-          data['captureId']?.toString() ??
+      captureId: data['captureId']?.toString() ??
           data['id']?.toString() ??
           key,
-
-      captureType:
-          data['captureType']?.toString() ??
-          'IR',
-
-      protocol:
-          data['protocol']?.toString() ??
-          '',
-
-      protocolId:
-          data['protocolId']?.toString() ??
-          '',
-
-      bits:
-          data['bits']?.toString() ??
-          '',
-
-      value:
-          data['value']?.toString() ??
-          data['hex']?.toString() ??
-          '',
-
-      capturedAt:
-          data['capturedAt']?.toString() ??
-          '',
+      captureType: data['captureType']?.toString() ?? 'IR',
+      protocol: data['protocol']?.toString() ?? '',
+      protocolId: data['protocolId']?.toString() ?? '',
+      bits: data['bits']?.toString() ?? '',
+      value: data['value']?.toString() ?? data['hex']?.toString() ?? '',
+      capturedAt: data['capturedAt']?.toString() ?? '',
     );
   }
 }
@@ -2275,7 +2030,7 @@ class IrButton {
 
 class _DeviceStatus {
   final bool isOnline;
-  final bool isLoading; 
+  final bool isLoading;
 
   const _DeviceStatus({
     required this.isOnline,

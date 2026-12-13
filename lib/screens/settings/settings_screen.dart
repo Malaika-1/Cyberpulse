@@ -8,7 +8,6 @@ import 'ethical_use_screen.dart';
 import 'privacy_screen.dart';
 import 'app_preferences_screen.dart';
 import 'about_screen.dart';
-import 'notifications_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
   final bool isStudentResearcher;
@@ -409,22 +408,6 @@ SliverToBoxAdapter(
         ),
       ),
 
-      _divider(dividerColor),
-
-      _settingTile(
-        context,
-        icon: Icons.notifications_none_outlined,
-        title: 'Notifications',
-        subtitle: 'Manage device and security alerts',
-        field: field,
-        accent: accent,
-        text: text,
-        muted: muted,
-        onTap: () => _open(
-          context,
-          const NotificationsScreen(),
-        ),
-      ),
     ],
   ),
 ),

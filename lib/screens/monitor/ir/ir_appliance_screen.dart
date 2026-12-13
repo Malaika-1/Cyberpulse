@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../../../models/ir_appliance.dart';
 import '../../../services/ir_service.dart';
 import 'ir_button_detail_screen.dart';
+// Add import at top of ir_appliance_screen.dart:
+import '../../../services/device_pairing_guard.dart'; // adjust path if placed elsewhere
 
 class IrApplianceScreen extends StatefulWidget {
   final IrAppliance appliance;
@@ -285,10 +287,7 @@ class _IrApplianceScreenState extends State<IrApplianceScreen> {
                           ? 'Replay'
                           : 'CyberPulse offline',
 
-                  onPressed: online &&
-                          button.captureType != 'database_parsed'
-                      ? () => _replayButton(button)
-                      : null,
+                  onPressed: online ? () => _replayButton(button) : null,
                     icon: const Icon(
                       Icons.play_arrow_rounded,
                     ),
@@ -362,18 +361,21 @@ class _IrApplianceScreenState extends State<IrApplianceScreen> {
   // CAPTURE BUTTON
   // ===========================================================================
 
-  Future<void> _captureButton() async {
-    final online = await _service.isDeviceOnline();
+ 
+    Future<void> _captureButton() async {
+  final pairedDeviceId = await DevicePairingGuard.ensurePaired(
+    context,
+    actionLabel: 'capture IR buttons',
+  );
+  if (pairedDeviceId == null) return;
 
-    if (!online) {
-      if (mounted) {
-        _showMessage(
-          'CyberPulse is offline.',
-        );
-      }
-      return;
+  final online = await _service.isDeviceOnline();
+  if (!online) {
+    if (mounted) {
+      _showMessage('CyberPulse is offline.');
     }
-
+    return;
+  }
     final controller = TextEditingController();
 
     final buttonName = await showDialog<String>(
@@ -443,9 +445,7 @@ class _IrApplianceScreenState extends State<IrApplianceScreen> {
     // This ID is later returned by IrService.watchButtons()
     // as IrButton.id. The ESP32 uses this same ID when saving
     // the capture:
-    //
-    // /ir/{deviceId}/appliances/{applianceId}/buttons/{buttonId}
-    //
+   
     final buttonId =
         '${cleanButtonName.toLowerCase().replaceAll(RegExp(r'\s+'), '_')}_${DateTime.now().millisecondsSinceEpoch}';
 
@@ -532,18 +532,21 @@ class _IrApplianceScreenState extends State<IrApplianceScreen> {
   // ===========================================================================
 
   Future<void> _replayButton(
-    IrButton button,
-  ) async {
-    final online = await _service.isDeviceOnline();
+  IrButton button,
+) async {
+  final pairedDeviceId = await DevicePairingGuard.ensurePaired(
+    context,
+    actionLabel: 'replay IR buttons',
+  );
+  if (pairedDeviceId == null) return;
 
-    if (!online) {
-      if (mounted) {
-        _showMessage(
-          'CyberPulse is offline.',
-        );
-      }
-      return;
+  final online = await _service.isDeviceOnline();
+  if (!online) {
+    if (mounted) {
+      _showMessage('CyberPulse is offline.');
     }
+    return;
+  }
 
     try {
       final result =

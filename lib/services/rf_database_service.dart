@@ -397,7 +397,7 @@ Future<List<RfProfile>> searchProfiles(
       throw Exception('Please log in.');
     }
 
-    final snapshot = await _savedRef
+    final snapshot = await _savedRef 
         .child(user.uid)
         .child(deviceId)
         .get();
@@ -449,76 +449,82 @@ Future<List<RfProfile>> searchProfiles(
   // 10. LOAD RAW SIGNAL CHUNKS
   // ============================================================
 
-  Future<List<int>> loadRawSignal(
-    RfSignal signal,
-  ) async {
-    if (!signal.hasRawData) {
-      throw Exception('RAW signal data is not available.');
-    }
+Future<List<int>> loadRawSignal(
+  RfSignal signal,
+) async {
+  if (!signal.hasRawData) {
+    throw Exception('RAW signal data is not available.');
+  }
 
-    final reference = _rootRef.child(signal.rawDataRef);
+  // User-captured RAW data is stored at the database root.
+  // Global catalogue RAW data remains under global_rf_db_staging.
+  final DatabaseReference reference =
+      signal.rawDataRef.startsWith('users/')
+          ? FirebaseDatabase.instance.ref(signal.rawDataRef)
+          : _rootRef.child(signal.rawDataRef);
 
-    final snapshot = await reference.child('chunks').get();
+  final snapshot = await reference.child('chunks').get();
 
-    if (!snapshot.exists || snapshot.value == null) {
-      throw Exception('RAW signal chunks not found.');
-    }
+  if (!snapshot.exists || snapshot.value == null) {
+    throw Exception('RAW signal chunks not found.');
+  }
 
-    final values = <int>[];
+  final values = <int>[];
 
-    dynamic data = snapshot.value;
+  dynamic data = snapshot.value;
 
-    if (data is List) {
-      for (final item in data) {
-        if (item is List) {
-          values.addAll(item.map(_toInt));
-        } else if (item is Map) {
-          final map = Map<dynamic, dynamic>.from(item);
-          final nested = map['data'] ?? map['values'];
+  if (data is List) {
+    for (final item in data) {
+      if (item is List) {
+        values.addAll(item.map(_toInt));
+      } else if (item is Map) {
+        final map = Map<dynamic, dynamic>.from(item);
+        final nested = map['data'] ?? map['values'];
 
-          if (nested is List) {
-            values.addAll(nested.map(_toInt));
-          } else {
-            values.add(_toInt(item));
-          }
+        if (nested is List) {
+          values.addAll(nested.map(_toInt));
         } else {
           values.add(_toInt(item));
         }
+      } else {
+        values.add(_toInt(item));
       }
-    } else if (data is Map) {
-      final chunks = Map<dynamic, dynamic>.from(data);
+    }
+  } else if (data is Map) {
+    final chunks = Map<dynamic, dynamic>.from(data);
 
-      final keys = chunks.keys.toList()
-        ..sort((a, b) =>
-            a.toString().compareTo(b.toString()));
+    final keys = chunks.keys.toList()
+      ..sort((a, b) =>
+          a.toString().compareTo(b.toString()));
 
-      for (final key in keys) {
-        final chunk = chunks[key];
+    for (final key in keys) {
+      final chunk = chunks[key];
 
-        if (chunk is List) {
-          values.addAll(chunk.map(_toInt));
-        } else if (chunk is Map) {
-          final map = Map<dynamic, dynamic>.from(chunk);
-          final nested = map['data'] ?? map['values'];
+      if (chunk is List) {
+        values.addAll(chunk.map(_toInt));
+      } else if (chunk is Map) {
+        final map = Map<dynamic, dynamic>.from(chunk);
+        final nested = map['data'] ?? map['values'];
 
-          if (nested is List) {
-            values.addAll(nested.map(_toInt));
-          }
+        if (nested is List) {
+          values.addAll(nested.map(_toInt));
         }
       }
     }
-
-    if (signal.rawDataLength > 0 &&
-        values.length != signal.rawDataLength) {
-      throw Exception(
-        'RAW data length mismatch. '
-        'Expected ${signal.rawDataLength}, '
-        'received ${values.length}.',
-      );
-    }
-
-    return values;
   }
+
+  if (signal.rawDataLength > 0 &&
+      values.length != signal.rawDataLength) {
+    throw Exception(
+      'RAW data length mismatch. '
+      'Expected ${signal.rawDataLength}, '
+      'received ${values.length}.',
+    );
+  }
+
+  return values;
+}
+
 
 
   // ============================================================
@@ -540,10 +546,13 @@ Future<List<RfProfile>> searchProfiles(
     int? buttonCount,
   }) async {
     try {
-      final logId = FirebaseDatabase.instance
-          .ref('logs/esp32_CP_DEVICE')
-          .push()
-          .key;
+      final uid = _auth.currentUser?.uid;
+if (uid == null) return;
+
+final logId = FirebaseDatabase.instance
+    .ref('logs/$uid')
+    .push()
+    .key;
 
       if (logId == null) return;
 

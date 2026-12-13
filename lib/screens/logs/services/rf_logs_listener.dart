@@ -1,6 +1,6 @@
-
 import 'dart:async';
 
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
 
 import '../models/log_entry.dart';
@@ -9,20 +9,32 @@ import 'logs_service.dart';
 class RfLogsListener {
   final FirebaseDatabase _database = FirebaseDatabase.instance;
   final LogsService _logsService = LogsService();
+  final FirebaseAuth _auth = FirebaseAuth.instance;
 
   static const String _deviceId = 'esp32_CP_DEVICE';
 
-  DatabaseReference get _rfRef =>
-      _database.ref('cyberpulse/rf/$_deviceId');
+ DatabaseReference? get _captureResultsRef {
+  final uid = _uid;
+  if (uid == null) return null;
 
-  DatabaseReference get _captureResultsRef =>
-      _rfRef.child('captureResults');
+  return _database.ref(
+    'users/$uid/rf/$_deviceId/captureResults',
+  );
+}
 
-  DatabaseReference get _transmitResultsRef =>
-      _rfRef.child('transmitResults');
+DatabaseReference? get _transmitResultsRef {
+  final uid = _uid;
+  if (uid == null) return null;
 
-  DatabaseReference get _processedResultsRef =>
-      _database.ref('processedRFResults/$_deviceId');
+  return _database.ref(
+    'users/$uid/rf/$_deviceId/transmitResults',
+  );
+}
+
+  String? get _uid => _auth.currentUser?.uid;
+
+  DatabaseReference _processedResultsRef(String uid) =>
+      _database.ref('users/$uid/processedRFResults/$_deviceId');
 
   StreamSubscription<DatabaseEvent>? _captureSubscription;
   StreamSubscription<DatabaseEvent>? _transmitSubscription;
@@ -35,50 +47,65 @@ class RfLogsListener {
   // START LISTENERS
   // ============================================================
 
-  void start() {
-    if (_started) return;
+void start() {
+  if (_started) return;
 
-    _started = true;
+  final captureRef = _captureResultsRef;
+  final transmitRef = _transmitResultsRef;
 
-    _captureSubscription = _captureResultsRef.onValue.listen(
-      (event) {
-        _handleResult(
-          event.snapshot.value,
-          expectedAction: 'capture',
-        );
-      },
-      onError: (_) {},
-    );
+  if (captureRef == null || transmitRef == null) return;
 
-    _transmitSubscription = _transmitResultsRef.onValue.listen(
-      (event) {
-        _handleResult(
-          event.snapshot.value,
-          expectedAction: 'transmit',
-        );
-      },
-      onError: (_) {},
-    );
-  }
+  _started = true;
+
+ _captureSubscription = captureRef.onValue.listen(
+  (event) {
+    final map = _toMap(event.snapshot.value);
+    if (map == null) return;
+    for (final entry in map.entries) {
+      _handleResult(
+        entry.value,
+        expectedAction: 'capture',
+        fallbackRequestId: entry.key,
+      );
+    }
+  },
+  onError: (_) {},
+);
+
+  _transmitSubscription = transmitRef.onValue.listen(
+    (event) {
+      _handleResult(
+        event.snapshot.value,
+        expectedAction: 'transmit',
+      );
+    },
+    onError: (_) {},
+  );
+}
 
   // ============================================================
   // HANDLE RESULT
   // ============================================================
 
-  Future<void> _handleResult(
-    dynamic value, {
-    required String expectedAction,
-  }) async {
-    final data = _toMap(value);
+ Future<void> _handleResult(
+  dynamic value, {
+  required String expectedAction,
+  String fallbackRequestId = '',
+}) async {
+  final uid = _uid;
+  if (uid == null) return;
 
-    if (data == null) return;
+  final data = _toMap(value);
+  if (data == null) return;
 
-    final requestId = _readString(
-      data,
-      ['request_id', 'requestId'],
-    );
+  final requestId = _readString(
+    data,
+    ['request_id', 'requestId'],
+  ).isNotEmpty
+      ? _readString(data, ['request_id', 'requestId'])
+      : fallbackRequestId;
 
-    if (requestId.isEmpty) return;
+  if (requestId.isEmpty) return;
 
     final safeRequestId = _safeKey(requestId);
 
@@ -89,7 +116,7 @@ class RfLogsListener {
     _processing.add(processingKey);
 
     try {
-      final marker = _processedResultsRef
+      final marker = _processedResultsRef(uid)
           .child(expectedAction)
           .child(safeRequestId);
 

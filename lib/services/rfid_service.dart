@@ -2,6 +2,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
 
 import '../models/rfid_card.dart';
+import 'device_user_service.dart';
 
 class RfidService {
   RfidService._();
@@ -15,27 +16,54 @@ class RfidService {
 
   DatabaseReference get _root => _database.ref();
 
-  DatabaseReference get _commandRef =>
-      _root.child('commands').child(deviceId);
-
-  DatabaseReference get _scanCommandRef =>
-      _commandRef.child('scanRequested');
-
-  DatabaseReference get scanResultRef =>
-      _root.child('scanResults').child(deviceId);
-
   User? get currentUser => _auth.currentUser;
 
   String? get userId => currentUser?.uid;
 
-  DatabaseReference get _cardsRef {
+  String _requireSignedInUid() {
     final uid = userId;
-
-    if (uid == null) {
+    if (uid == null || uid.isEmpty) {
       throw Exception('User is not signed in.');
     }
+    return uid;
+  }
 
-    return _root.child('cards').child(uid);
+  // ==========================================================
+  // USER-SPECIFIC RFID WORKSPACE
+  // /users/<uid>/rfid/<deviceId>/...
+  // ==========================================================
+
+  DatabaseReference _userRfidRefFor(String uid) =>
+      _root.child('users').child(uid).child('rfid').child(deviceId);
+
+  DatabaseReference? get _userRfidRef {
+    final uid = userId;
+    if (uid == null || uid.isEmpty) return null;
+    return _userRfidRefFor(uid);
+  }
+
+  // ==========================================================
+  // USER-SPECIFIC RFID COMMANDS & RESULTS
+  // ==========================================================
+
+  DatabaseReference? get _scanCommandRef =>
+      _userRfidRef?.child('scanRequested');
+
+  DatabaseReference? get scanResultRef =>
+      _userRfidRef?.child('scanResult');
+
+  // ==========================================================
+  // USER-SPECIFIC SAVED CARDS
+  // /cards/<uid>
+  // ==========================================================
+
+  DatabaseReference? _cardsRefFor(String uid) =>
+      _root.child('cards').child(uid);
+
+  DatabaseReference? get _cardsRef {
+    final uid = userId;
+    if (uid == null || uid.isEmpty) return null;
+    return _cardsRefFor(uid);
   }
 
   // ==========================================================
@@ -43,7 +71,9 @@ class RfidService {
   // ==========================================================
 
   Future<void> requestScan() async {
-    await _scanCommandRef.set(true);
+    final uid = _requireSignedInUid();
+    await DeviceUserService.setActiveUser();
+    await _userRfidRefFor(uid).child('scanRequested').set(true);
   }
 
   // ==========================================================
@@ -51,7 +81,9 @@ class RfidService {
   // ==========================================================
 
   Future<void> cancelScan() async {
-    await _scanCommandRef.set(false);
+    final uid = _requireSignedInUid();
+    await DeviceUserService.setActiveUser();
+    await _userRfidRefFor(uid).child('scanRequested').set(false);
   }
 
   // ==========================================================
@@ -59,7 +91,9 @@ class RfidService {
   // ==========================================================
 
   Future<void> clearScanResult() async {
-    await scanResultRef.remove();
+    final ref = scanResultRef;
+    if (ref == null) return;
+    await ref.remove();
   }
 
   // ==========================================================
@@ -67,14 +101,15 @@ class RfidService {
   // ==========================================================
 
   Stream<List<RfidCard>> watchSavedCards() {
-    return _cardsRef.onValue.map((event) {
+    final ref = _cardsRef;
+    if (ref == null) {
+      return Stream.value(<RfidCard>[]);
+    }
+
+    return ref.onValue.map((event) {
       final value = event.snapshot.value;
 
-      if (value == null) {
-        return <RfidCard>[];
-      }
-
-      if (value is! Map) {
+      if (value == null || value is! Map) {
         return <RfidCard>[];
       }
 
@@ -96,9 +131,7 @@ class RfidService {
           return a.favorite ? -1 : 1;
         }
 
-        return b.lastScannedAt.compareTo(
-          a.lastScannedAt,
-        );
+        return b.lastScannedAt.compareTo(a.lastScannedAt);
       });
 
       return cards;
@@ -110,7 +143,10 @@ class RfidService {
   // ==========================================================
 
   Future<RfidCard?> getCard(String cardId) async {
-    final snapshot = await _cardsRef.child(cardId).get();
+    final ref = _cardsRef;
+    if (ref == null) return null;
+
+    final snapshot = await ref.child(cardId).get();
 
     if (!snapshot.exists || snapshot.value is! Map) {
       return null;
@@ -136,9 +172,11 @@ class RfidService {
     required String category,
     required String notes,
   }) async {
+    final authUid = _requireSignedInUid();
+    final cardsRef = _cardsRefFor(authUid)!;
     final now = DateTime.now().millisecondsSinceEpoch;
 
-    final cardRef = _cardsRef.push();
+    final cardRef = cardsRef.push();
 
     final card = RfidCard(
       cardId: cardRef.key!,
@@ -166,7 +204,10 @@ class RfidService {
   // ==========================================================
 
   Future<RfidCard?> findCardByUid(String uid) async {
-    final snapshot = await _cardsRef.get();
+    final ref = _cardsRef;
+    if (ref == null) return null;
+
+    final snapshot = await ref.get();
 
     if (!snapshot.exists || snapshot.value is! Map) {
       return null;
@@ -198,6 +239,7 @@ class RfidService {
   // ==========================================================
 
   Future<void> recordScan(String cardId) async {
+    final authUid = _requireSignedInUid();
     final card = await getCard(cardId);
 
     if (card == null) {
@@ -206,7 +248,7 @@ class RfidService {
 
     final now = DateTime.now().millisecondsSinceEpoch;
 
-    await _cardsRef.child(cardId).update({
+    await _cardsRefFor(authUid)!.child(cardId).update({
       'lastScannedAt': now,
       'scanCount': card.scanCount + 1,
     });
@@ -220,7 +262,8 @@ class RfidService {
     String cardId,
     String newName,
   ) async {
-    await _cardsRef.child(cardId).update({
+    final authUid = _requireSignedInUid();
+    await _cardsRefFor(authUid)!.child(cardId).update({
       'cardName': newName.trim(),
     });
   }
@@ -233,7 +276,8 @@ class RfidService {
     String cardId,
     String category,
   ) async {
-    await _cardsRef.child(cardId).update({
+    final authUid = _requireSignedInUid();
+    await _cardsRefFor(authUid)!.child(cardId).update({
       'category': category,
     });
   }
@@ -246,7 +290,8 @@ class RfidService {
     String cardId,
     String notes,
   ) async {
-    await _cardsRef.child(cardId).update({
+    final authUid = _requireSignedInUid();
+    await _cardsRefFor(authUid)!.child(cardId).update({
       'notes': notes.trim(),
     });
   }
@@ -259,7 +304,8 @@ class RfidService {
     String cardId,
     bool favorite,
   ) async {
-    await _cardsRef.child(cardId).update({
+    final authUid = _requireSignedInUid();
+    await _cardsRefFor(authUid)!.child(cardId).update({
       'favorite': favorite,
     });
   }
@@ -269,7 +315,8 @@ class RfidService {
   // ==========================================================
 
   Future<void> deleteCard(String cardId) async {
-    await _cardsRef.child(cardId).remove();
+    final authUid = _requireSignedInUid();
+    await _cardsRefFor(authUid)!.child(cardId).remove();
   }
 
   // ==========================================================
@@ -277,7 +324,10 @@ class RfidService {
   // ==========================================================
 
   Future<List<RfidCard>> getCards() async {
-    final snapshot = await _cardsRef.get();
+    final ref = _cardsRef;
+    if (ref == null) return [];
+
+    final snapshot = await ref.get();
 
     if (!snapshot.exists || snapshot.value is! Map) {
       return [];
@@ -303,9 +353,7 @@ class RfidService {
         return a.favorite ? -1 : 1;
       }
 
-      return b.lastScannedAt.compareTo(
-        a.lastScannedAt,
-      );
+      return b.lastScannedAt.compareTo(a.lastScannedAt);
     });
 
     return cards;

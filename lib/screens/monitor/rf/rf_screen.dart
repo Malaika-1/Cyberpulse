@@ -1,4 +1,7 @@
+import 'dart:async';
 
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
 
 import '../../../models/rf_saved_remote.dart';
@@ -7,6 +10,7 @@ import '../../../services/rf_learning_service.dart';
 import 'rf_remote_screen.dart';
 import 'rf_remote_explorer_screen.dart';
 import 'rf_protocol_match_screen.dart';
+import '../../../services/device_pairing_guard.dart';
 
 class RfScreen extends StatefulWidget {
   final bool isStudentResearcher;
@@ -22,6 +26,65 @@ class RfScreen extends StatefulWidget {
 
 class _RfScreenState extends State<RfScreen> {
   final RfLearningService _service = RfLearningService();
+  final FirebaseAuth _auth = FirebaseAuth.instance;
+  final FirebaseDatabase _database = FirebaseDatabase.instance;
+
+  StreamSubscription<DatabaseEvent>? _pairingSubscription;
+  bool _isDevicePaired = false;
+  bool _isCheckingPairing = true;
+
+  DatabaseReference? get _pairedDeviceRef {
+    final uid = _auth.currentUser?.uid;
+    if (uid == null) return null;
+    return _database.ref('users/$uid/device');
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _listenForPairing();
+  }
+
+  @override
+  void dispose() {
+    _pairingSubscription?.cancel();
+    super.dispose();
+  }
+
+  void _listenForPairing() {
+    final ref = _pairedDeviceRef;
+    if (ref == null) {
+      _isCheckingPairing = false;
+      _isDevicePaired = false;
+      return;
+    }
+
+    _pairingSubscription = ref.onValue.listen(
+      (event) {
+        if (!mounted) return;
+        final raw = event.snapshot.value;
+        String? pairedId;
+
+        if (raw is Map) {
+          pairedId = raw['deviceId']?.toString().trim();
+        } else if (raw is String) {
+          pairedId = raw.trim();
+        }
+
+        setState(() {
+          _isCheckingPairing = false;
+          _isDevicePaired = pairedId != null && pairedId.isNotEmpty;
+        });
+      },
+      onError: (_) {
+        if (!mounted) return;
+        setState(() {
+          _isCheckingPairing = false;
+          _isDevicePaired = false;
+        });
+      },
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -133,8 +196,16 @@ class _RfScreenState extends State<RfScreen> {
       // BOTH ROLES CAN ADD RF REMOTES
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _showAddRemoteOptions,
-        icon: const Icon(Icons.add_rounded),
-        label: const Text('Add RF Remote'),
+        icon: Icon(
+          (!_isCheckingPairing && !_isDevicePaired)
+              ? Icons.link_off_rounded
+              : Icons.add_rounded,
+        ),
+        label: Text(
+          (!_isCheckingPairing && !_isDevicePaired)
+              ? 'Pair Device'
+              : 'Add RF Remote',
+        ),
       ),
     );
   }
@@ -146,7 +217,30 @@ class _RfScreenState extends State<RfScreen> {
   Widget _deviceStatusBanner(bool isOnline) {
     final colors = Theme.of(context).colorScheme;
 
-    final statusColor = isOnline ? Colors.green : colors.error;
+    final bool unpaired = !_isCheckingPairing && !_isDevicePaired;
+    final statusColor = unpaired
+        ? colors.error
+        : _isCheckingPairing
+            ? Colors.orange
+            : isOnline
+                ? Colors.green
+                : colors.error;
+
+    final titleText = _isCheckingPairing
+        ? 'Checking CyberPulse...'
+        : unpaired
+            ? 'CyberPulse Unpaired'
+            : isOnline
+                ? 'CyberPulse Online'
+                : 'CyberPulse Offline';
+
+    final subtitleText = _isCheckingPairing
+        ? 'Checking device pairing and connection'
+        : unpaired
+            ? 'Pair your ESP32 to add, import, or learn RF remotes'
+            : isOnline
+                ? 'Device connected and ready'
+                : 'Connect your ESP32 to use RF learning';
 
     return Container(
       width: double.infinity,
@@ -165,9 +259,11 @@ class _RfScreenState extends State<RfScreen> {
       child: Row(
         children: [
           Icon(
-            isOnline
-                ? Icons.wifi_rounded
-                : Icons.wifi_off_rounded,
+            unpaired
+                ? Icons.link_off_rounded
+                : isOnline
+                    ? Icons.wifi_rounded
+                    : Icons.wifi_off_rounded,
             color: statusColor,
             size: 21,
           ),
@@ -177,9 +273,7 @@ class _RfScreenState extends State<RfScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  isOnline
-                      ? 'CyberPulse Online'
-                      : 'CyberPulse Offline',
+                  titleText,
                   style: TextStyle(
                     color: statusColor,
                     fontWeight: FontWeight.w800,
@@ -188,9 +282,7 @@ class _RfScreenState extends State<RfScreen> {
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  isOnline
-                      ? 'Device connected and ready'
-                      : 'Connect your ESP32 to use RF learning',
+                  subtitleText,
                   style: TextStyle(
                     color: colors.onSurfaceVariant,
                     fontSize: 11,
@@ -529,6 +621,12 @@ class _RfScreenState extends State<RfScreen> {
   // ============================================================
 
   Future<void> _showAddRemoteOptions() async {
+    final pairedDeviceId = await DevicePairingGuard.ensurePaired(
+      context,
+      actionLabel: 'add RF remotes',
+    );
+    if (pairedDeviceId == null || !mounted) return;
+
     await showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -699,9 +797,14 @@ class _RfScreenState extends State<RfScreen> {
   // ============================================================
 
   Future<void> _showAddRemoteDialog() async {
+    final pairedDeviceId = await DevicePairingGuard.ensurePaired(
+      context,
+      actionLabel: 'create RF remotes',
+    );
+    if (pairedDeviceId == null) return;
+
     final brandController = TextEditingController();
     final nameController = TextEditingController();
-
     String category = 'subghz';
 
     try {

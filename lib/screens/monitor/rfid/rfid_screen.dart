@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import '../../../services/device_pairing_guard.dart';
 
 import '../../../models/rfid_card.dart';
 import '../../../services/rfid_service.dart';
@@ -30,12 +32,17 @@ class _RfidScreenState extends State<RfidScreen> {
 
   late final DatabaseReference _commandRef;
   late final DatabaseReference _resultRef;
+  DatabaseReference? _pairedDeviceRef;
 
   StreamSubscription<DatabaseEvent>? _resultSubscription;
   StreamSubscription<DatabaseEvent>? _deviceStatusSubscription;
+  StreamSubscription<DatabaseEvent>? _pairingSubscription;
   Timer? _deviceStatusTimer;
 
   late final DatabaseReference _deviceStatusRef;
+
+  bool _isDevicePaired = false;
+  bool _isCheckingPairing = true;
 
   bool _isDeviceOnline = false;
   String _deviceStatus = 'Checking connection...';
@@ -63,15 +70,34 @@ class _RfidScreenState extends State<RfidScreen> {
   void initState() {
     super.initState();
 
-    _commandRef =
-        _database.child('commands').child(_deviceId);
+    _uid = FirebaseAuth.instance.currentUser?.uid;
 
-    _resultRef =
-        _database.child('scanResults').child(_deviceId);
+    if (_uid == null) {
+      throw Exception('User is not authenticated.');
+    }
+
+    _pairedDeviceRef = _database
+        .child('users')
+        .child(_uid!)
+        .child('device');
+
+    _commandRef = _database
+        .child('users')
+        .child(_uid!)
+        .child('rfid')
+        .child(_deviceId);
+
+    _resultRef = _database
+        .child('users')
+        .child(_uid!)
+        .child('rfid')
+        .child(_deviceId)
+        .child('scanResult');
 
     _deviceStatusRef =
         _database.child('devices').child(_deviceId);
 
+    _listenForPairing();
     _listenForScanResults();
     _listenForDeviceStatus();
 
@@ -85,8 +111,83 @@ class _RfidScreenState extends State<RfidScreen> {
   void dispose() {
     _resultSubscription?.cancel();
     _deviceStatusSubscription?.cancel();
+    _pairingSubscription?.cancel();
     _deviceStatusTimer?.cancel();
     super.dispose();
+  }
+
+  // ============================================================
+  // LISTEN FOR DEVICE PAIRING
+  // ============================================================
+
+  void _listenForPairing() {
+    final ref = _pairedDeviceRef;
+    if (ref == null) {
+      _isCheckingPairing = false;
+      _isDevicePaired = false;
+      _status = 'Device not paired';
+      return;
+    }
+
+    _pairingSubscription = ref.onValue.listen((event) {
+      if (!mounted) return;
+
+      final raw = event.snapshot.value;
+      String? pairedId;
+
+      if (raw is Map) {
+        pairedId = raw['deviceId']?.toString().trim();
+      } else if (raw is String) {
+        pairedId = raw.trim();
+      }
+
+      final paired = pairedId != null && pairedId.isNotEmpty;
+
+      setState(() {
+        _isCheckingPairing = false;
+        _isDevicePaired = paired;
+
+        if (!paired && !_isScanning && !_isProcessing) {
+          _status = 'Device not paired';
+          _errorMessage =
+              'Pair your CyberPulse ESP32 before scanning RFID / NFC cards.';
+        } else if (paired && _status == 'Device not paired') {
+          _status = 'Ready to scan';
+          if (_errorMessage ==
+              'Pair your CyberPulse ESP32 before scanning RFID / NFC cards.') {
+            _errorMessage = null;
+          }
+        }
+      });
+
+      if (!paired && (_isScanning || _isProcessing)) {
+        _stopScanBecauseUnpaired();
+      }
+    }, onError: (_) {
+      if (!mounted) return;
+      setState(() {
+        _isCheckingPairing = false;
+        _isDevicePaired = false;
+      });
+    });
+  }
+
+  Future<void> _stopScanBecauseUnpaired() async {
+    try {
+      await _commandRef.child('scanRequested').set(false);
+    } catch (_) {}
+
+    if (!mounted) return;
+
+    if (_isScanning || _isProcessing) {
+      setState(() {
+        _isScanning = false;
+        _isProcessing = false;
+        _status = 'Device not paired';
+        _errorMessage =
+            'Pair your CyberPulse ESP32 before scanning RFID / NFC cards.';
+      });
+    }
   }
 
   // ============================================================
@@ -303,6 +404,12 @@ class _RfidScreenState extends State<RfidScreen> {
   // ============================================================
 
   Future<void> _startScan() async {
+    final pairedDeviceId = await DevicePairingGuard.ensurePaired(
+      context,
+      actionLabel: 'scan RFID / NFC cards',
+    );
+    if (pairedDeviceId == null) return;
+
     if (_isScanning || _isProcessing) {
       return;
     }
@@ -373,7 +480,9 @@ class _RfidScreenState extends State<RfidScreen> {
       _isScanning = false;
       _isProcessing = false;
 
-      _status = 'Ready to scan';
+      _status = (!_isCheckingPairing && !_isDevicePaired)
+          ? 'Device not paired'
+          : 'Ready to scan';
       _errorMessage = null;
 
       _uid = null;
@@ -1244,8 +1353,25 @@ class _RfidScreenState extends State<RfidScreen> {
     Color muted,
     Color border,
   ) {
+    final bool unpaired = !_isCheckingPairing && !_isDevicePaired;
     final online = _isDeviceOnline;
-    final statusColor = online ? Colors.green : Colors.red;
+    final statusColor = unpaired
+        ? Colors.red
+        : _isCheckingPairing
+            ? Colors.orange
+            : online
+                ? Colors.green
+                : Colors.red;
+    final statusLabel = _isCheckingPairing
+        ? 'Checking...'
+        : unpaired
+            ? 'Unpaired'
+            : _deviceStatus;
+    final subtitleText = unpaired
+        ? 'Device not paired — pair to scan cards'
+        : online
+            ? 'RFID / NFC reader is ready'
+            : 'Connect the device to scan cards';
 
     return Container(
       width: double.infinity,
@@ -1268,9 +1394,11 @@ class _RfidScreenState extends State<RfidScreen> {
               shape: BoxShape.circle,
             ),
             child: Icon(
-              online
-                  ? Icons.wifi_rounded
-                  : Icons.wifi_off_rounded,
+              unpaired
+                  ? Icons.link_off_rounded
+                  : online
+                      ? Icons.wifi_rounded
+                      : Icons.wifi_off_rounded,
               color: statusColor,
               size: 21,
             ),
@@ -1290,9 +1418,7 @@ class _RfidScreenState extends State<RfidScreen> {
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  online
-                      ? 'RFID / NFC reader is ready'
-                      : 'Connect the device to scan cards',
+                  subtitleText,
                   style: TextStyle(
                     color: muted,
                     fontSize: 11,
@@ -1323,7 +1449,7 @@ class _RfidScreenState extends State<RfidScreen> {
                 ),
                 const SizedBox(width: 6),
                 Text(
-                  _deviceStatus,
+                  statusLabel,
                   style: TextStyle(
                     color: statusColor,
                     fontSize: 11,
@@ -1351,6 +1477,9 @@ class _RfidScreenState extends State<RfidScreen> {
     Color border,
     bool isDark,
   ) {
+    final bool canScan =
+        !_isCheckingPairing && _isDevicePaired && _isDeviceOnline;
+
     return Container(
       width: double.infinity,
       padding:
@@ -1416,9 +1545,11 @@ class _RfidScreenState extends State<RfidScreen> {
           Text(
             _isScanning
                 ? 'Keep the card close to the PN532 reader.'
-                : !_isDeviceOnline
-                    ? 'Connect the CyberPulse ESP32 to enable scanning.'
-                    : 'Press the button below to scan an RFID / NFC card.',
+                : (!_isCheckingPairing && !_isDevicePaired)
+                    ? 'Pair your CyberPulse ESP32 to enable scanning.'
+                    : !_isDeviceOnline
+                        ? 'Connect the CyberPulse ESP32 to enable scanning.'
+                        : 'Press the button below to scan an RFID / NFC card.',
             textAlign:
                 TextAlign.center,
             style: TextStyle(
@@ -1478,7 +1609,7 @@ class _RfidScreenState extends State<RfidScreen> {
               onPressed:
                   _isScanning
                       ? _resetScan
-                      : _isDeviceOnline
+                      : canScan
                           ? _startScan
                           : null,
 
@@ -1491,7 +1622,9 @@ class _RfidScreenState extends State<RfidScreen> {
               label: Text(
                 _isScanning
                     ? 'Cancel Scan'
-                    : 'Scan RFID / NFC',
+                    : (!_isCheckingPairing && !_isDevicePaired)
+                        ? 'Device Unpaired'
+                        : 'Scan RFID / NFC',
               ),
 
               style:

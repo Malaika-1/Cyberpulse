@@ -2,9 +2,12 @@ import 'dart:async';
 
 import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 
 import '../../models/rf_saved_remote.dart';
 import '../../services/rf_learning_service.dart';
+import '../../services/device_user_service.dart';
+import '../../services/device_pairing_guard.dart';
 
 class RfControlScreen extends StatefulWidget {
   final bool isStudentResearcher;
@@ -22,11 +25,41 @@ class _RfControlScreenState extends State<RfControlScreen> {
   static const String _deviceId = 'esp32_CP_DEVICE';
   static const int _commandTimeoutMs = 15000;
 
+  final FirebaseAuth _auth = FirebaseAuth.instance;
+
   final RfLearningService _rfService = RfLearningService(deviceId: _deviceId);
   final FirebaseDatabase _database = FirebaseDatabase.instance;
 
-  late final DatabaseReference _transmitCommandRef;
-  late final DatabaseReference _transmitResultsRef;
+  DatabaseReference? get _transmitCommandRef {
+    final uid = _auth.currentUser?.uid;
+    if (uid == null) return null;
+
+    return _database.ref(
+      'users/$uid/rf/$_deviceId/commands/transmit',
+    );
+  }
+
+  DatabaseReference? get _transmitResultsRef {
+    final uid = _auth.currentUser?.uid;
+    if (uid == null) return null;
+
+    return _database.ref(
+      'users/$uid/rf/$_deviceId/transmitResults',
+    );
+  }
+
+  DatabaseReference? get _pairedDeviceRef {
+    final uid = _auth.currentUser?.uid;
+    if (uid == null) return null;
+
+    return _database.ref(
+      'users/$uid/device',
+    );
+  }
+
+  StreamSubscription<DatabaseEvent>? _pairingSubscription;
+  bool _isDevicePaired = false;
+  bool _isCheckingPairing = true;
 
   bool _isTransmitting = false;
   String? _activeRequestId;
@@ -36,13 +69,47 @@ class _RfControlScreenState extends State<RfControlScreen> {
   @override
   void initState() {
     super.initState();
+    _listenForPairing();
+  }
 
-    _transmitCommandRef = _database.ref(
-      'cyberpulse/rf/$_deviceId/commands/transmit',
-    );
+  @override
+  void dispose() {
+    _pairingSubscription?.cancel();
+    super.dispose();
+  }
 
-    _transmitResultsRef = _database.ref(
-      'cyberpulse/rf/$_deviceId/transmitResults',
+  void _listenForPairing() {
+    final ref = _pairedDeviceRef;
+    if (ref == null) {
+      _isCheckingPairing = false;
+      _isDevicePaired = false;
+      return;
+    }
+
+    _pairingSubscription = ref.onValue.listen(
+      (event) {
+        if (!mounted) return;
+        final raw = event.snapshot.value;
+        String? pairedId;
+
+        if (raw is Map) {
+          pairedId = raw['deviceId']?.toString().trim();
+        } else if (raw is String) {
+          pairedId = raw.trim();
+        }
+
+        setState(() {
+          _isCheckingPairing = false;
+          _isDevicePaired = pairedId != null && pairedId.isNotEmpty;
+        });
+      },
+      onError: (_) {
+        if (!mounted) return;
+        setState(() {
+          _isCheckingPairing = false;
+          _isDevicePaired = false;
+        });
+      },
     );
   }
 
@@ -54,6 +121,12 @@ class _RfControlScreenState extends State<RfControlScreen> {
     RfSavedRemote remote,
     RfSavedButton button,
   ) async {
+    final pairedDeviceId = await DevicePairingGuard.ensurePaired(
+      context,
+      actionLabel: 'transmit RF signals',
+    );
+    if (pairedDeviceId == null) return;
+
     if (_isTransmitting) return;
 
     if (!button.learned) {
@@ -80,6 +153,14 @@ class _RfControlScreenState extends State<RfControlScreen> {
       return;
     }
 
+    final commandRef = _transmitCommandRef;
+    final resultsRef = _transmitResultsRef;
+
+    if (commandRef == null || resultsRef == null) {
+      _showMessage('User is not authenticated.');
+      return;
+    }
+
     setState(() {
       _isTransmitting = true;
       _activeRequestId = requestId;
@@ -90,7 +171,7 @@ class _RfControlScreenState extends State<RfControlScreen> {
     final completer = Completer<Map<String, dynamic>>();
 
     // Listen before writing the command.
-    final subscription = _transmitResultsRef.onValue.listen(
+    final subscription = resultsRef.onValue.listen(
       (event) {
         if (completer.isCompleted) return;
 
@@ -185,7 +266,9 @@ class _RfControlScreenState extends State<RfControlScreen> {
         'module': 'RF',
       };
 
-      await _transmitCommandRef.set(command);
+      await DeviceUserService.setActiveUser();
+
+      await commandRef.set(command);
 
       if (mounted) {
         setState(() {
@@ -257,7 +340,10 @@ class _RfControlScreenState extends State<RfControlScreen> {
 
   Future<void> _clearTransmitCommand(String requestId) async {
     try {
-      final snapshot = await _transmitCommandRef.get();
+      final commandRef = _transmitCommandRef;
+      if (commandRef == null) return;
+
+      final snapshot = await commandRef.get();
 
       if (!snapshot.exists || snapshot.value is! Map) return;
 
@@ -269,7 +355,7 @@ class _RfControlScreenState extends State<RfControlScreen> {
           (command['request_id'] ?? '').toString();
 
       if (currentRequestId == requestId) {
-        await _transmitCommandRef.remove();
+        await commandRef.remove();
       }
     } catch (_) {
       // Ignore cleanup errors.
@@ -425,8 +511,27 @@ class _RfControlScreenState extends State<RfControlScreen> {
   Widget _deviceStatusCard(bool isOnline) {
     final colors = Theme.of(context).colorScheme;
 
-    final statusColor =
-        isOnline ? Colors.green : colors.error;
+    final statusColor = (!_isDevicePaired && !_isCheckingPairing)
+        ? colors.error
+        : isOnline
+            ? Colors.green
+            : colors.error;
+
+    final statusLabel = _isCheckingPairing
+        ? 'CHECKING'
+        : !_isDevicePaired
+            ? 'UNPAIRED'
+            : isOnline
+                ? 'ONLINE'
+                : 'OFFLINE';
+
+    final subtitleText = _isCheckingPairing
+        ? 'Checking pairing and device connection...'
+        : !_isDevicePaired
+            ? 'Device not paired · Pair CyberPulse to transmit'
+            : isOnline
+                ? 'Device connected and ready'
+                : 'Device offline · Replay unavailable';
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -466,9 +571,7 @@ class _RfControlScreenState extends State<RfControlScreen> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  isOnline
-                      ? 'Device connected and ready'
-                      : 'Device offline · Replay unavailable',
+                  subtitleText,
                   style: TextStyle(
                     color: colors.onSurface.withValues(alpha: .60),
                     fontSize: 10,
@@ -498,7 +601,7 @@ class _RfControlScreenState extends State<RfControlScreen> {
                 ),
                 const SizedBox(width: 6),
                 Text(
-                  isOnline ? 'ONLINE' : 'OFFLINE',
+                  statusLabel,
                   style: TextStyle(
                     color: statusColor,
                     fontSize: 9,
@@ -643,7 +746,7 @@ class _RfControlScreenState extends State<RfControlScreen> {
     final colors = Theme.of(context).colorScheme;
 
     final canTransmit =
-        isOnline && button.learned && !_isTransmitting;
+        _isDevicePaired && !_isCheckingPairing && isOnline && button.learned && !_isTransmitting;
 
     return Container(
       margin: const EdgeInsets.only(top: 9),
@@ -714,11 +817,15 @@ class _RfControlScreenState extends State<RfControlScreen> {
               label: Text(
                 !button.learned
                     ? 'Learn Signal First'
-                    : !isOnline
-                        ? 'Device Offline'
-                        : _isTransmitting
-                            ? 'Transmission in Progress'
-                            : 'Replay Signal',
+                    : _isCheckingPairing
+                        ? 'Checking Pairing...'
+                        : !_isDevicePaired
+                            ? 'Device Unpaired'
+                            : !isOnline
+                                ? 'Device Offline'
+                                : _isTransmitting
+                                    ? 'Transmission in Progress'
+                                    : 'Replay Signal',
               ),
               style: ElevatedButton.styleFrom(
                 backgroundColor: colors.primary,
@@ -744,47 +851,27 @@ class _RfControlScreenState extends State<RfControlScreen> {
   // TECHNICAL DETAILS
   // ============================================================
 
-  Widget _technicalDetails(RfSavedButton button) {
+ Widget _technicalDetails(RfSavedButton button) {
     final colors = Theme.of(context).colorScheme;
 
     final details = <String, String>{
-      'Capture type': button.captureType.isEmpty
-          ? 'Unknown'
-          : button.captureType,
-      'Protocol': button.protocol.isEmpty
-          ? 'Unknown'
-          : button.protocol,
+      'Protocol': button.protocol.isEmpty ? 'Unknown' : button.protocol,
       'Frequency': _formatFrequency(button),
-      if (button.preset.isNotEmpty) 'Preset': button.preset,
       if (button.modulation.isNotEmpty) 'Modulation': button.modulation,
-      if (button.rxBandwidthKhz > 0)
-        'RX bandwidth': '${button.rxBandwidthKhz} kHz',
       if (button.decodedValueAvailable && button.value.isNotEmpty)
         'Decoded value': button.value,
       if (button.bit > 0) 'Bits': button.bit.toString(),
-      if (button.repeat > 0) 'Repeat': button.repeat.toString(),
       if (button.te > 0) 'TE': '${button.te} µs',
+      if (button.repeat > 0) 'Repeat': button.repeat.toString(),
+      if (button.captureQuality.isNotEmpty)
+        'Capture quality': button.captureQuality,
       if (button.frameCount > 0)
         'Frames (consensus/total)':
             '${button.consensusFrames}/${button.frameCount}',
       if (button.averageRssiDbm != 0.0 || button.strongestRssiDbm != 0.0)
         'RSSI (avg/peak)':
-            '${button.averageRssiDbm} / ${button.strongestRssiDbm} dBm',
-      if (button.captureQuality.isNotEmpty)
-        'Capture quality': button.captureQuality,
+            '${button.averageRssiDbm.toStringAsFixed(1)} / ${button.strongestRssiDbm.toStringAsFixed(1)} dBm',
     };
-
-    if (button.captureType.toLowerCase() == 'raw') {
-      details.addAll({
-        'RAW length': button.rawLength.toString(),
-        'RAW data length': button.rawDataLength.toString(),
-        'RAW chunks': button.rawChunkCount.toString(),
-        'RAW chunk size': button.rawChunkSize.toString(),
-        'RAW data reference': button.rawDataRef.isEmpty
-            ? 'Not specified'
-            : button.rawDataRef,
-      });
-    }
 
     return Container(
       padding: const EdgeInsets.all(10),

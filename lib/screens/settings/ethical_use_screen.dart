@@ -133,14 +133,25 @@ class _EthicalUseScreenState extends State<EthicalUseScreen> {
     String text, {
     bool error = false,
   }) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(text),
-        behavior: SnackBarBehavior.floating,
-        backgroundColor:
-            error ? _danger.withValues(alpha: .90) : _card,
-      ),
-    );
+    final bgColor = error ? _danger : _colors.inverseSurface;
+    final fgColor = error ? Colors.white : _colors.onInverseSurface;
+
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            text,
+            style: TextStyle(
+              color: fgColor,
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: bgColor,
+        ),
+      );
   }
 
   @override
@@ -217,53 +228,63 @@ class _EthicalUseScreenState extends State<EthicalUseScreen> {
 
                 const SizedBox(height: 22),
 
-                Container(
-                  padding: const EdgeInsets.all(17),
-                  decoration: BoxDecoration(
-                    color: _field,
-                    borderRadius:
-                        BorderRadius.circular(18),
-                    border: Border.all(
-                      color:
-                          _accent.withValues(alpha: .12),
-                    ),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.shield_outlined,
-                        color: _accent,
-                        size: 24,
-                      ),
-
-                      const SizedBox(width: 13),
-
-                      Expanded(
-                        child: Text(
-                          'I understand and agree to use CyberPulse only for educational, authorized, and responsible purposes.',
-                          style: TextStyle(
-                            color: _text,
-                            fontSize: 12,
-                            height: 1.5,
-                          ),
-                        ),
-                      ),
-
-                      Switch(
-                        value: _accepted,
-                        onChanged:
-                            _saving ? null : _saveConsent,
-                        activeThumbColor: _accent,
-                        activeTrackColor:
-                            _accent.withValues(alpha: .25),
-                        inactiveThumbColor: _muted,
-                        inactiveTrackColor: _field,
-                      ),
-                    ],
-                  ),
-                ),
+                _agreementCard(),
               ],
             ),
+    );
+  }
+
+  Widget _agreementCard() {
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: 18,
+        vertical: 16,
+      ),
+      decoration: BoxDecoration(
+        color: _field,
+        borderRadius:
+            BorderRadius.circular(18),
+        border: Border.all(
+          color: _accent.withValues(alpha: .16),
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            Icons.shield_outlined,
+            color: _accent,
+            size: 24,
+          ),
+
+          const SizedBox(width: 14),
+
+          Expanded(
+            child: Text(
+              'I understand and agree to use CyberPulse only for educational, authorized, and responsible purposes.',
+              style: TextStyle(
+                color: _text,
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+                height: 1.45,
+              ),
+            ),
+          ),
+
+          const SizedBox(width: 12),
+
+          Switch(
+            value: _accepted,
+            onChanged:
+                _saving ? null : _saveConsent,
+            activeThumbColor: _accent,
+            activeTrackColor:
+                _accent.withValues(alpha: .28),
+            inactiveThumbColor: _muted,
+            inactiveTrackColor:
+                _card.withValues(alpha: .70),
+          ),
+        ],
+      ),
     );
   }
 

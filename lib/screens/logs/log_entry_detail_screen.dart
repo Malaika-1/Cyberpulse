@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
@@ -551,25 +550,12 @@ class LogEntryDetailScreen extends StatelessWidget {
             if (isStudentResearcher &&
                 log.module == LogModule.infrared &&
                 (log.protocol != null ||
-                    log.protocolId != null ||
                     log.frequency != null ||
-                    log.frequencyHz != null ||
                     log.modulation != null ||
                     log.address != null ||
                     log.command != null ||
                     log.bits != null ||
-                    log.value != null ||
-                    log.timingLength != null ||
-                    log.captureType != null ||
-                    log.captureId != null ||
-                    log.requestId != null ||
-                    log.applianceId != null ||
-                    log.buttonId != null ||
-                    log.triggeredBy != null ||
-                    log.globalProfileId != null ||
-                    log.sourceFile != null ||
-                    log.source != null ||
-                    log.matchType != null))
+                    log.value != null))
               _section(
                 context,
                 'Infrared Technical Information',
@@ -581,25 +567,12 @@ class LogEntryDetailScreen extends StatelessWidget {
                       'Protocol',
                       log.protocol!,
                     ),
-                  if (log.protocolId != null &&
-                      log.protocolId!.isNotEmpty)
-                    _infoRow(
-                      context,
-                      'Protocol ID',
-                      log.protocolId!,
-                    ),
                   if (log.frequency != null &&
                       log.frequency!.isNotEmpty)
                     _infoRow(
                       context,
                       'Frequency',
                       log.frequency!,
-                    ),
-                  if (log.frequencyHz != null)
-                    _infoRow(
-                      context,
-                      'Frequency (Hz)',
-                      log.frequencyHz.toString(),
                     ),
                   if (log.modulation != null &&
                       log.modulation!.isNotEmpty)
@@ -635,82 +608,6 @@ class LogEntryDetailScreen extends StatelessWidget {
                       'Signal Value',
                       log.value!,
                     ),
-                  if (log.timingLength != null)
-                    _infoRow(
-                      context,
-                      'Raw Timing Length',
-                      log.timingLength.toString(),
-                    ),
-                  if (log.captureType != null &&
-                      log.captureType!.isNotEmpty)
-                    _infoRow(
-                      context,
-                      'Capture Type',
-                      log.captureType!,
-                    ),
-                  if (log.captureId != null &&
-                      log.captureId!.isNotEmpty)
-                    _infoRow(
-                      context,
-                      'Capture ID',
-                      log.captureId!,
-                    ),
-                  if (log.applianceId != null &&
-                      log.applianceId!.isNotEmpty)
-                    _infoRow(
-                      context,
-                      'Appliance ID',
-                      log.applianceId!,
-                    ),
-                  if (log.buttonId != null &&
-                      log.buttonId!.isNotEmpty)
-                    _infoRow(
-                      context,
-                      'Button ID',
-                      log.buttonId!,
-                    ),
-                  if (log.matchType != null &&
-                      log.matchType!.isNotEmpty)
-                    _infoRow(
-                      context,
-                      'Database Match',
-                      log.matchType!,
-                    ),
-                  if (log.globalProfileId != null &&
-                      log.globalProfileId!.isNotEmpty)
-                    _infoRow(
-                      context,
-                      'Global Profile ID',
-                      log.globalProfileId!,
-                    ),
-                  if (log.sourceFile != null &&
-                      log.sourceFile!.isNotEmpty)
-                    _infoRow(
-                      context,
-                      'Source File',
-                      log.sourceFile!,
-                    ),
-                  if (log.source != null &&
-                      log.source!.isNotEmpty)
-                    _infoRow(
-                      context,
-                      'Source',
-                      log.source!,
-                    ),
-                  if (log.requestId != null &&
-                      log.requestId!.isNotEmpty)
-                    _infoRow(
-                      context,
-                      'Request ID',
-                      log.requestId!,
-                    ),
-                  if (log.triggeredBy != null &&
-                      log.triggeredBy!.isNotEmpty)
-                    _infoRow(
-                      context,
-                      'Triggered By',
-                      log.triggeredBy!,
-                    ),
                 ],
               ),
 
@@ -729,7 +626,6 @@ class LogEntryDetailScreen extends StatelessWidget {
                     'Action',
                     _rfActionLabel(),
                   ),
-
                   if (log.deviceName != null &&
                       log.deviceName!.isNotEmpty)
                     _infoRow(
@@ -737,7 +633,6 @@ class LogEntryDetailScreen extends StatelessWidget {
                       'Remote',
                       log.deviceName!,
                     ),
-
                   if (log.brand != null &&
                       log.brand!.isNotEmpty)
                     _infoRow(
@@ -745,7 +640,6 @@ class LogEntryDetailScreen extends StatelessWidget {
                       'Brand',
                       log.brand!,
                     ),
-
                   if (log.model != null &&
                       log.model!.isNotEmpty)
                     _infoRow(
@@ -753,7 +647,6 @@ class LogEntryDetailScreen extends StatelessWidget {
                       'Model',
                       log.model!,
                     ),
-
                   if (log.category != null &&
                       log.category!.isNotEmpty)
                     _infoRow(
@@ -761,7 +654,6 @@ class LogEntryDetailScreen extends StatelessWidget {
                       'Category',
                       log.category!,
                     ),
-
                   if (log.buttonName != null &&
                       log.buttonName!.isNotEmpty)
                     _infoRow(
@@ -769,13 +661,11 @@ class LogEntryDetailScreen extends StatelessWidget {
                       'Button',
                       log.buttonName!,
                     ),
-
                   _infoRow(
                     context,
                     'Result',
                     _statusText(log.status),
                   ),
-
                   _infoRow(
                     context,
                     'Details',
@@ -790,7 +680,11 @@ class LogEntryDetailScreen extends StatelessWidget {
             // ==================================================
 
             if (isStudentResearcher &&
-                log.module == LogModule.subGhzRf)
+                log.module == LogModule.subGhzRf &&
+                (log.protocol != null ||
+                    log.frequency != null ||
+                    log.modulation != null ||
+                    log.bits != null))
               _section(
                 context,
                 'RF Technical Information',
@@ -802,15 +696,6 @@ class LogEntryDetailScreen extends StatelessWidget {
                       'Protocol',
                       log.protocol!,
                     ),
-
-                  if (log.protocolId != null &&
-                      log.protocolId!.isNotEmpty)
-                    _infoRow(
-                      context,
-                      'Protocol ID',
-                      log.protocolId!,
-                    ),
-
                   if (log.frequency != null &&
                       log.frequency!.isNotEmpty)
                     _infoRow(
@@ -818,14 +703,6 @@ class LogEntryDetailScreen extends StatelessWidget {
                       'Frequency',
                       log.frequency!,
                     ),
-
-                  if (log.frequencyHz != null)
-                    _infoRow(
-                      context,
-                      'Frequency (Hz)',
-                      log.frequencyHz.toString(),
-                    ),
-
                   if (log.modulation != null &&
                       log.modulation!.isNotEmpty)
                     _infoRow(
@@ -833,75 +710,11 @@ class LogEntryDetailScreen extends StatelessWidget {
                       'Modulation',
                       log.modulation!,
                     ),
-
                   if (log.bits != null)
                     _infoRow(
                       context,
                       'Bits',
                       log.bits.toString(),
-                    ),
-
-                  if (log.timingLength != null)
-                    _infoRow(
-                      context,
-                      'Raw Timing Length',
-                      log.timingLength.toString(),
-                    ),
-
-                  if (log.captureType != null &&
-                      log.captureType!.isNotEmpty)
-                    _infoRow(
-                      context,
-                      'Capture Type',
-                      log.captureType!,
-                    ),
-
-                  if (log.captureId != null &&
-                      log.captureId!.isNotEmpty)
-                    _infoRow(
-                      context,
-                      'Capture ID',
-                      log.captureId!,
-                    ),
-
-                  if (log.applianceId != null &&
-                      log.applianceId!.isNotEmpty)
-                    _infoRow(
-                      context,
-                      'Remote ID',
-                      log.applianceId!,
-                    ),
-
-                  if (log.buttonId != null &&
-                      log.buttonId!.isNotEmpty)
-                    _infoRow(
-                      context,
-                      'Button ID',
-                      log.buttonId!,
-                    ),
-
-                  if (log.requestId != null &&
-                      log.requestId!.isNotEmpty)
-                    _infoRow(
-                      context,
-                      'Request ID',
-                      log.requestId!,
-                    ),
-
-                  if (log.triggeredBy != null &&
-                      log.triggeredBy!.isNotEmpty)
-                    _infoRow(
-                      context,
-                      'Triggered By',
-                      log.triggeredBy!,
-                    ),
-
-                  if (log.referenceId != null &&
-                      log.referenceId!.isNotEmpty)
-                    _infoRow(
-                      context,
-                      'Raw Data Reference',
-                      log.referenceId!,
                     ),
                 ],
               ),
@@ -1012,26 +825,6 @@ class LogEntryDetailScreen extends StatelessWidget {
                     context,
                     'Alert',
                     log.description,
-                  ),
-                ],
-              ),
-
-            // ==================================================
-            // REFERENCE
-            // Student / Researcher only
-            // ==================================================
-
-            if (isStudentResearcher &&
-                log.referenceId != null &&
-                log.referenceId!.isNotEmpty)
-              _section(
-                context,
-                'Reference',
-                [
-                  _infoRow(
-                    context,
-                    'Reference ID',
-                    log.referenceId!,
                   ),
                 ],
               ),

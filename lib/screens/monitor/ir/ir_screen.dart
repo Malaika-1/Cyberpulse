@@ -1,3 +1,7 @@
+import 'dart:async';
+
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
 
 import '../../../models/ir_appliance.dart';
@@ -5,6 +9,7 @@ import '../../../services/ir_service.dart';
 import 'ir_appliance_screen.dart';
 import 'ir_remote_library_screen.dart';
 import 'ir_identify_remote_screen.dart';
+import '../../../services/device_pairing_guard.dart'; // adjust path as needed
 
 class IrScreen extends StatefulWidget {
   final bool isStudentResearcher;
@@ -20,6 +25,65 @@ class IrScreen extends StatefulWidget {
 
 class _IrScreenState extends State<IrScreen> {
   final IrService _service = IrService();
+  final FirebaseAuth _auth = FirebaseAuth.instance;
+  final FirebaseDatabase _database = FirebaseDatabase.instance;
+
+  StreamSubscription<DatabaseEvent>? _pairingSubscription;
+  bool _isDevicePaired = false;
+  bool _isCheckingPairing = true;
+
+  DatabaseReference? get _pairedDeviceRef {
+    final uid = _auth.currentUser?.uid;
+    if (uid == null) return null;
+    return _database.ref('users/$uid/device');
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _listenForPairing();
+  }
+
+  @override
+  void dispose() {
+    _pairingSubscription?.cancel();
+    super.dispose();
+  }
+
+  void _listenForPairing() {
+    final ref = _pairedDeviceRef;
+    if (ref == null) {
+      _isCheckingPairing = false;
+      _isDevicePaired = false;
+      return;
+    }
+
+    _pairingSubscription = ref.onValue.listen(
+      (event) {
+        if (!mounted) return;
+        final raw = event.snapshot.value;
+        String? pairedId;
+
+        if (raw is Map) {
+          pairedId = raw['deviceId']?.toString().trim();
+        } else if (raw is String) {
+          pairedId = raw.trim();
+        }
+
+        setState(() {
+          _isCheckingPairing = false;
+          _isDevicePaired = pairedId != null && pairedId.isNotEmpty;
+        });
+      },
+      onError: (_) {
+        if (!mounted) return;
+        setState(() {
+          _isCheckingPairing = false;
+          _isDevicePaired = false;
+        });
+      },
+    );
+  }
 
   // ============================================================
   // BUILD
@@ -91,8 +155,16 @@ class _IrScreenState extends State<IrScreen> {
           widget.isStudentResearcher
               ? FloatingActionButton.extended(
                   onPressed: _showAddRemoteOptions,
-                  icon: const Icon(Icons.add),
-                  label: const Text('Add Remote'),
+                  icon: Icon(
+                    (!_isCheckingPairing && !_isDevicePaired)
+                        ? Icons.link_off_rounded
+                        : Icons.add,
+                  ),
+                  label: Text(
+                    (!_isCheckingPairing && !_isDevicePaired)
+                        ? 'Pair Device'
+                        : 'Add Remote',
+                  ),
                 )
               : null,
     );
@@ -107,6 +179,22 @@ class _IrScreenState extends State<IrScreen> {
       stream: _service.watchDeviceOnline(),
       builder: (context, snapshot) {
         final online = snapshot.data ?? false;
+        final bool unpaired = !_isCheckingPairing && !_isDevicePaired;
+        final Color statusColor = unpaired
+            ? Colors.red
+            : _isCheckingPairing
+                ? Colors.orange
+                : online
+                    ? Colors.green
+                    : Colors.red;
+
+        final String statusText = _isCheckingPairing
+            ? 'Checking pairing and connection...'
+            : unpaired
+                ? 'Unpaired — pair CyberPulse to use IR features'
+                : online
+                    ? 'Online — IR ready'
+                    : 'Offline — capture and replay unavailable';
 
         return Container(
           width: double.infinity,
@@ -121,10 +209,12 @@ class _IrScreenState extends State<IrScreen> {
           child: Row(
             children: [
               Icon(
-                online
-                    ? Icons.wifi_rounded
-                    : Icons.wifi_off_rounded,
-                color: online ? Colors.green : Colors.red,
+                unpaired
+                    ? Icons.link_off_rounded
+                    : online
+                        ? Icons.wifi_rounded
+                        : Icons.wifi_off_rounded,
+                color: statusColor,
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -140,19 +230,21 @@ class _IrScreenState extends State<IrScreen> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      online
-                          ? 'Online — IR ready'
-                          : 'Offline — capture and replay unavailable',
+                      statusText,
                       style: TextStyle(
-                        color: online ? Colors.green : Colors.red,
+                        color: statusColor,
                       ),
                     ),
                   ],
                 ),
               ),
               Icon(
-                online ? Icons.check_circle : Icons.error_outline,
-                color: online ? Colors.green : Colors.red,
+                unpaired
+                    ? Icons.link_off_rounded
+                    : online
+                        ? Icons.check_circle
+                        : Icons.error_outline,
+                color: statusColor,
               ),
             ],
           ),
@@ -287,6 +379,12 @@ class _IrScreenState extends State<IrScreen> {
   Future<void> _showAddRemoteOptions() async {
     if (!widget.isStudentResearcher) return;
 
+    final pairedDeviceId = await DevicePairingGuard.ensurePaired(
+      context,
+      actionLabel: 'add an IR remote',
+    );
+    if (pairedDeviceId == null || !mounted) return;
+
     await showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -338,10 +436,10 @@ class _IrScreenState extends State<IrScreen> {
                   description:
                       'Capture a button from your physical remote '
                       'and find matching database profiles.',
-                 onTap: () {
-                      Navigator.pop(sheetContext);
-                      _openIdentifyRemote();
-                    },
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    _openIdentifyRemote();
+                  },
                 ),
 
                 const SizedBox(height: 10),
@@ -460,38 +558,50 @@ class _IrScreenState extends State<IrScreen> {
     }
   }
 
- // ============================================================
-// IDENTIFY MY REMOTE
-// ============================================================
+  // ============================================================
+  // IDENTIFY MY REMOTE
+  // ============================================================
 
-Future<void> _openIdentifyRemote() async {
-  final imported = await Navigator.push<bool>(
-    context,
-    MaterialPageRoute(
-      builder: (_) => IrIdentifyRemoteScreen(
-        isStudentResearcher: widget.isStudentResearcher,
-      ),
-    ),
-  );
+  Future<void> _openIdentifyRemote() async {
+    final pairedDeviceId = await DevicePairingGuard.ensurePaired(
+      context,
+      actionLabel: 'identify an IR remote',
+    );
+    if (pairedDeviceId == null) return;
 
-  if (!mounted) return;
-
-  if (imported == true) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text(
-          'Identified remote added to saved appliances.',
+    final imported = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => IrIdentifyRemoteScreen(
+          isStudentResearcher: widget.isStudentResearcher,
         ),
       ),
     );
+
+    if (!mounted) return;
+
+    if (imported == true) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Identified remote added to saved appliances.',
+          ),
+        ),
+      );
+    }
   }
-}
 
   // ============================================================
   // ADD MANUALLY
   // ============================================================
 
   Future<void> _showAddApplianceDialog() async {
+    final pairedDeviceId = await DevicePairingGuard.ensurePaired(
+      context,
+      actionLabel: 'add an IR appliance',
+    );
+    if (pairedDeviceId == null) return;
+
     final nameController = TextEditingController();
 
     String selectedType = 'TV';
