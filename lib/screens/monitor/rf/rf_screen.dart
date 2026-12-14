@@ -9,7 +9,6 @@ import '../../../services/rf_learning_service.dart';
 
 import 'rf_remote_screen.dart';
 import 'rf_remote_explorer_screen.dart';
-import 'rf_protocol_match_screen.dart';
 import '../../../services/device_pairing_guard.dart';
 
 class RfScreen extends StatefulWidget {
@@ -669,28 +668,6 @@ class _RfScreenState extends State<RfScreen> {
                       context,
                       MaterialPageRoute(
                         builder: (_) => RfRemoteExplorerScreen(
-                          isStudentResearcher:
-                              widget.isStudentResearcher,
-                        ),
-                      ),
-                    );
-                  },
-                ),
-
-                const SizedBox(height: 10),
-
-                // OPTION 2: MATCH BY PROTOCOL
-                _optionTile(
-                  context: sheetContext,
-                  icon: Icons.manage_search_rounded,
-                  title: 'Match by Protocol',
-                  subtitle: 'Find RF profiles using a protocol.',
-                  onTap: () {
-                    Navigator.pop(sheetContext);
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => RfProtocolMatchScreen(
                           isStudentResearcher:
                               widget.isStudentResearcher,
                         ),
